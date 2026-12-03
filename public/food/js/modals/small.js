@@ -21,6 +21,7 @@ export function openWeight({ date, kg, onSaved }) {
 
 export async function openWater({ date, ml, onSaved }) {
   const s = await api.settings();
+  const presets = (s.water_presets && s.water_presets.length ? s.water_presets : [250, 500]).slice(0, 3);
   let mode = 'set';
   const { $, $$, close } = panel({
     center: true, title: `${icon('drop', 16)} 調整飲水紀錄`,
@@ -30,10 +31,12 @@ export async function openWater({ date, ml, onSaved }) {
       <div><span class="lbl-sm" id="wa-lbl">目前總飲水量 (mL)</span>
         <input class="in-big" id="wa-ml" type="number" step="50" min="0" inputmode="numeric" value="${ml}" aria-label="飲水量"></div>
       <div class="step-grid">
-        ${[-500, -250, -100].map((d) => `<button type="button" data-d="${d}">${d} ml</button>`).join('')}
-        ${[100, 250, 500].map((d) => `<button type="button" class="plus" data-d="${d}">+${d} ml</button>`).join('')}
+        ${presets.map((d) => `<button type="button" data-d="${-d}">−${d} ml</button>`).join('')}
+        ${presets.map((d) => `<button type="button" class="plus" data-d="${d}">+${d} ml</button>`).join('')}
       </div>
-      <label class="soft-row"><span>每日飲水目標 (mL)</span><input id="wa-goal" type="number" step="100" min="500" inputmode="numeric" value="${s.water_goal}" style="width:90px"></label>`,
+      <label class="soft-row"><span>每日飲水目標 (mL)</span><input id="wa-goal" type="number" step="100" min="500" inputmode="numeric" value="${s.water_goal}" style="width:90px"></label>
+      <label class="soft-row"><span>快捷鍵 (mL，逗號分隔)</span><input id="wa-presets" inputmode="text" value="${presets.join(', ')}" style="width:130px" aria-label="飲水快捷鍵"></label>
+      <p class="tiny muted" style="margin:0">首頁的快捷鍵會照這裡的數字，最多 3 個，例如水壺的容量</p>`,
     foot: '<div class="two-btn"><button type="button" class="ghost-btn" data-close>取消</button><button type="button" class="navy-btn" id="wa-ok">儲存調整</button></div>',
   });
   $('.panel-foot [data-close]').addEventListener('click', close);
@@ -42,7 +45,7 @@ export async function openWater({ date, ml, onSaved }) {
     mode = b.dataset.mode;
     $$('[data-mode]').forEach((x) => x.classList.toggle('on', x === b));
     $('#wa-lbl').textContent = mode === 'set' ? '目前總飲水量 (mL)' : '這次喝了多少 (mL)';
-    input.value = mode === 'set' ? ml : 250;
+    input.value = mode === 'set' ? ml : presets[0];
   }));
   $$('[data-d]').forEach((b) => b.addEventListener('click', () => { input.value = Math.max(0, (Number(input.value) || 0) + Number(b.dataset.d)); }));
   $('#wa-zero').addEventListener('click', () => { mode = 'set'; $$('[data-mode]').forEach((x) => x.classList.toggle('on', x.dataset.mode === 'set')); input.value = 0; });
@@ -51,6 +54,8 @@ export async function openWater({ date, ml, onSaved }) {
       const v = Math.round(Number(input.value) || 0);
       const goal = Math.round(Number($('#wa-goal').value) || s.water_goal);
       if (goal !== s.water_goal) await api.saveSettings({ water_goal: goal });
+      const np = $('#wa-presets').value.split(/[,，、\s]+/).map((x) => Math.round(Number(x))).filter((x) => x > 0 && x <= 5000).slice(0, 3);
+      if (np.length && np.join(',') !== presets.join(',')) await api.saveSettings({ water_presets: np });
       if (mode === 'set') await api.put(`/water/day/${date}`, { ml: v });
       else if (v > 0) await api.post('/water', date === todayStr() ? { ml: v } : { ml: v, date, time: '12:00' });
       close(); onSaved();

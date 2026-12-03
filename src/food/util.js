@@ -47,6 +47,7 @@ const DEFAULT_SETTINGS = {
   carb_goal: 220,
   fat_goal: 60,
   water_goal: 2000,
+  water_presets: [1000, 700, 600], // 首頁飲水快捷鍵（ml），依水壺大小設定
   weight_goal: null,
   steps_goal: 8000,
   sleep_goal_min: 420,

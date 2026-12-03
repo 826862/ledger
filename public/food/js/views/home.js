@@ -80,7 +80,7 @@ export default {
         <section class="mcard" aria-label="飲水進度">
           <div class="mhead"><button type="button" class="mlabel" data-act="water">${icon('drop', 14)} 飲水進度 ${icon('pen', 11)}</button>${ck('water', '飲水')}</div>
           <span class="mid-num">${fmt(d.water.ml / 1000, 2)} <small>/ ${fmt(s.water_goal / 1000, 1)} L</small></span>
-          <div class="mini-row"><button type="button" class="mini-btn" data-water="-250">−250ml</button><button type="button" class="mini-btn sky" data-water="250">+250ml</button></div>
+          <div class="mini-row water-row">${(s.water_presets && s.water_presets.length ? s.water_presets : [250]).slice(0, 3).map((v) => `<button type="button" class="mini-btn sky" data-water="${v}" aria-label="加 ${v} 毫升">+${v}</button>`).join('')}</div>
           <div class="bar-track"><div style="width:${waterPct.toFixed(1)}%;background:var(--sky)"></div></div>
         </section>
       </div>`;
@@ -230,7 +230,7 @@ export default {
         ${metrics}
         <button type="button" class="review-card" data-act="review">
           <span class="rc-ic">${icon('sparkle', 18)}</span>
-          <span class="grow"><b>昨日總結與今天建議</b><small>${d.weight ? '依昨天飲食、運動、睡眠和今天的體重分析' : '量完體重後按這裡，AI 幫你看昨天、給今天建議'}</small></span>
+          <span class="grow"><b>昨日總結與今天建議</b><small>${d.weight ? '分析昨天的飲食、運動、睡眠和體重' : '量完體重後按這裡分析昨天'}</small></span>
           ${icon('chev-right', 18)}</button>
         ${tab === 'food' ? foodTab : bodyTab}
         <div class="share-bar">
@@ -285,7 +285,7 @@ export default {
       if (w) {
         const delta = Number(w.dataset.water);
         try {
-          if (delta > 0) await api.post('/water', day === todayStr() ? { ml: delta } : { ml: delta, date: day, time: '12:00' });
+          if (delta > 0) { await api.post('/water', day === todayStr() ? { ml: delta } : { ml: delta, date: day, time: '12:00' }); toast(`已加 ${delta} ml，按筆形圖示可以修改`); }
           else await api.put(`/water/day/${day}`, { ml: Math.max(0, d.water.ml + delta) });
           reload();
         } catch (err) { showError(err); }
