@@ -61,7 +61,7 @@ export default {
                 <span>${x.reps !== null ? `<b>${fmt(x.reps)}</b> <small>次</small>` : x.seconds !== null ? `<b>${fmt(x.seconds)}</b> <small>秒</small>` : '–'}</span>
                 <span>${x.pr ? '<span class="pr">PR</span>' : ''}</span></div>`).join('')}
             </div>
-          </section>`).join('') : `<div class="card tiny muted">這筆運動沒有 Strong 菜單。每組的重量次數，到「運動資料來源」匯入 Strong 的 CSV，時間重疊的訓練會自動對上。<br><a href="#/sources">前往運動資料來源</a></div>`}
+          </section>`).join('') : ''}
 
         ${!st && w.note ? `<section class="stack-s"><div class="label">課表內容</div><p class="card small" style="white-space:pre-line;line-height:1.7">${esc(w.note)}</p></section>` : ''}
         ${st && st.note ? `<section class="stack-s"><div class="label">Strong 訓練備註</div><p class="card small">${esc(st.note)}</p></section>` : ''}

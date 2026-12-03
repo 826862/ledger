@@ -214,7 +214,7 @@ export default {
     const activityCard = `
       <section class="mcard" aria-label="今日活動">
         <div class="mhead"><span class="mlabel">${icon('walk', 14)} 活動</span>
-          <span style="display:inline-flex;align-items:center;gap:8px"><a class="txt-link navy" href="#/sources">資料來源</a>${a.steps ? ck('steps', '步數') : ''}</span></div>
+          <span style="display:inline-flex;align-items:center;gap:8px"><button type="button" class="txt-link navy" data-act="steps">記錄步數</button>${a.steps ? ck('steps', '步數') : ''}</span></div>
         <div class="grid3">
           <button type="button" class="stat" data-act="steps"><span>步數</span><b>${a.steps ? fmt(a.steps) : '–'}</b></button>
           <div class="stat"><span>活動消耗</span><b>${a.active_kcal ? fmt(a.active_kcal) : '–'}<small> kcal</small></b></div>

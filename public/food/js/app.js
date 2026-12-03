@@ -2,7 +2,6 @@ import { showError, esc } from './ui.js';
 import login from './views/login.js';
 import home from './views/home.js';
 import workout from './views/workout.js';
-import sources from './views/sources.js';
 import calendar from './views/calendar.js';
 import settings from './views/settings.js';
 import foods from './views/foods.js';
@@ -11,6 +10,7 @@ import foods from './views/foods.js';
 const redirects = {
   '/body': (q) => `#/?${new URLSearchParams({ ...q, tab: 'body' })}`,
   '/share': (q) => `#/?${new URLSearchParams(q)}`,
+  '/sources': () => '#/settings', // 運動資料來源頁已拿掉（改用截圖匯入）
   '/meal/new': (q) => `#/?${new URLSearchParams({ ...(q.d ? { d: q.d } : {}), add: 'meal' })}`,
   '/workout/new': (q) => `#/?${new URLSearchParams({ ...(q.d ? { d: q.d } : {}), tab: 'body', add: 'workout' })}`,
 };
@@ -19,7 +19,6 @@ const routes = [
   ['/login', login],
   ['/', home],
   ['/workout/:id', workout],
-  ['/sources', sources],
   ['/calendar', calendar],
   ['/settings', settings],
   ['/foods', foods],

@@ -29,6 +29,11 @@ export default {
           <button class="btn primary block">儲存目標</button>
         </form>
 
+        <section class="card stack-s" aria-label="運動消耗">
+          <div class="toggle-row" style="border-top:none"><span>運動消耗加回今天可以吃的熱量<span class="tiny muted" style="display:block">打開的話，運動截圖讀到的消耗會加到當天的熱量目標</span></span>
+            <button type="button" class="switch ${s.add_exercise_kcal ? 'on' : ''}" role="switch" aria-checked="${Boolean(s.add_exercise_kcal)}" aria-label="運動消耗加回今天可以吃的熱量" id="addkcal"><i></i></button></div>
+        </section>
+
         <section class="card stack-s" aria-label="常用課表">
           <h2 class="h2">常用課表</h2>
           <p class="tiny muted">新增運動時勾「存成常用課表」就會加在這裡</p>
@@ -38,7 +43,6 @@ export default {
 
         <nav class="card flush menu" aria-label="更多">
           <a href="#/foods">${icon('bookmark', 20)}<span class="grow">常吃清單</span>${icon('chev-right', 18)}</a>
-          <a href="#/sources">${icon('heart', 20)}<span class="grow">運動資料來源（Apple 健康、Strong）</span>${icon('chev-right', 18)}</a>
           <a href="/api/food/export" download>${icon('download', 20)}<span class="grow">匯出全部資料（JSON 備份）</span>${icon('chev-right', 18)}</a>
           <a href="/">${icon('wallet', 20)}<span class="grow">回到記帳本</span>${icon('chev-right', 18)}</a>
           <button type="button" id="logout">${icon('x', 20)}<span class="grow">登出</span></button>
@@ -70,6 +74,9 @@ export default {
       const [removed] = list.splice(Number(b.dataset.deltpl), 1);
       if (!confirm(`刪除常用課表「${removed.title}」？`)) return;
       try { await api.saveSettings({ workout_templates: list }); toast('已刪除'); this.render(el, params, query, alive); } catch (err) { showError(err); }
+    });
+    el.querySelector('#addkcal').addEventListener('click', async () => {
+      try { await api.saveSettings({ add_exercise_kcal: !s.add_exercise_kcal }); toast('已更新'); this.render(el, params, query, alive); } catch (err) { showError(err); }
     });
     el.querySelector('#logout').addEventListener('click', async () => {
       try { await api.post('/api/logout', {}); } catch { /* 忽略 */ }
