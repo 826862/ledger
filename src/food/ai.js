@@ -162,4 +162,43 @@ async function readSleepImage(buffer, mime, today) {
   };
 }
 
-module.exports = { estimate, readWorkoutImage, readSleepImage };
+// 早上的總結：昨天的飲食、運動、睡眠＋今天早上的體重 → 總結與今天的調整建議
+async function dailyReview(ctx) {
+  const prompt = [
+    '你是一位務實、溫和的台灣營養師兼健身教練。使用者每天早上起床量體重，請根據下面的資料，',
+    '總結「昨天」一整天的飲食、運動、睡眠，結合「今天早上」的體重和最近的體重趨勢，給今天的調整建議。',
+    '規則：',
+    '- 用繁體中文，口語、具體，像教練在跟學員說話；每一點一句話，不要長篇大論。',
+    '- 單日體重受水分、鹽分、碳水、排便、睡眠影響很大，判斷時以最近幾天的趨勢為主，不要因為一天的上下就下結論。',
+    '- 資料缺的部分（沒記錄睡眠、沒記錄某一餐、營養素是空的）要點出來，但不要假設數字。',
+    '- 建議要溫和可執行：今天的熱量建議不要低於使用者設定的休息日目標太多，也不要建議極端節食、斷水、催吐或過量運動。',
+    '- 今天的目標：如果今天預計有訓練就參考訓練日目標，否則參考休息日目標，再依昨天的狀況微調（例如蛋白質不足就提高）。',
+    '只回傳 JSON，格式：',
+    '{"headline":"一句話總結（20 字內）","score":1到10的整數（昨天整體執行得如何）,',
+    '"yesterday":{"food":"飲食總結一句","exercise":"運動總結一句","sleep":"睡眠總結一句"},',
+    '"weight":"體重和趨勢的解讀一句",',
+    '"good":["做得好的地方，最多 3 點"],"adjust":["需要調整的地方，最多 3 點"],',
+    '"today":{"kcal":建議熱量整數,"protein":建議蛋白質克數整數,"carb":建議碳水克數整數,"fat":建議脂肪克數整數,',
+    '"training":"今天運動建議一句","tips":["今天具體可以做的事，最多 4 點，例如哪一餐怎麼吃"]}}',
+    '',
+    '資料（JSON）：',
+    JSON.stringify(ctx),
+  ].join('\n');
+  const r = await callGemini([{ text: prompt }]);
+  const arr = (v, n) => (Array.isArray(v) ? v.map((x) => String(x).slice(0, 200)).filter(Boolean).slice(0, n) : []);
+  const int = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : null);
+  const t = r.today || {};
+  const y = r.yesterday || {};
+  return {
+    headline: String(r.headline || '').slice(0, 60),
+    score: int(r.score) === null ? null : Math.max(1, Math.min(10, int(r.score))),
+    yesterday: { food: String(y.food || ''), exercise: String(y.exercise || ''), sleep: String(y.sleep || '') },
+    weight: String(r.weight || ''),
+    good: arr(r.good, 3),
+    adjust: arr(r.adjust, 3),
+    today: { kcal: int(t.kcal), protein: int(t.protein), carb: int(t.carb), fat: int(t.fat), training: String(t.training || ''), tips: arr(t.tips, 4) },
+    model: workingModel,
+  };
+}
+
+module.exports = { estimate, readWorkoutImage, readSleepImage, dailyReview };

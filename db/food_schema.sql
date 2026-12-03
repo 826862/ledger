@@ -181,6 +181,13 @@ CREATE TABLE IF NOT EXISTS day_meta (
   share     JSONB   NOT NULL DEFAULT '{}'
 );
 
+-- 早上的「昨日總結」：AI 產生的結果存起來，重開不用再算一次
+CREATE TABLE IF NOT EXISTS food_reviews (
+  day         DATE        PRIMARY KEY,
+  data        JSONB       NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Apple 健康同步紀錄（最近幾次收到什麼，方便除錯）
 CREATE TABLE IF NOT EXISTS health_sync_log (
   id          SERIAL PRIMARY KEY,

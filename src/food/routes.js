@@ -2,7 +2,7 @@
 const express = require('express');
 const { query, tx } = require('./db');
 const { httpError, wrap, num, round1, isDate, isTime, requireDate, basisOf, getSettings, saveSettings } = require('./util');
-const { estimate, readWorkoutImage, readSleepImage } = require('./ai');
+const { estimate, readWorkoutImage, readSleepImage, dailyReview } = require('./ai');
 const { importStrong, matchStrong } = require('./strong');
 
 const router = express.Router();
@@ -346,6 +346,88 @@ async function dayData(day) {
     share: m.share || {},
   };
 }
+
+// ---------------------------------------------------------------------
+// 早上的昨日總結（date = 量體重的那天早上，總結的是前一天）
+// ---------------------------------------------------------------------
+function shiftDay(day, n) {
+  const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10);
+}
+const prevDay = (day) => shiftDay(day, -1);
+async function reviewContext(day) {
+  const yday = prevDay(day);
+  const [y, t, trend] = await Promise.all([
+    dayData(yday),
+    dayData(day),
+    query(`SELECT to_char(day, 'YYYY-MM-DD') AS date, kg FROM weights WHERE day BETWEEN $1::date - 14 AND $1::date ORDER BY day`, [day]),
+  ]);
+  const s = y.settings;
+  const lacking = y.meals.flatMap((m) => m.items).filter((it) => it.protein === null || it.protein === undefined).length;
+  return {
+    yday, y, t,
+    ctx: {
+      昨天日期: yday,
+      今天日期: day,
+      昨天是訓練日: y.training,
+      昨天目標: y.goals,
+      昨天實際攝取: y.totals,
+      昨天各餐: y.meals.map((m) => ({
+        餐別: m.category, 時間: m.time, 飽足感: m.fullness, kcal: m.kcal, 蛋白質: m.protein, 碳水: m.carb, 脂肪: m.fat,
+        食物: m.items.map((it) => `${it.name} ${it.amount ?? ''}${it.unit}${it.state === 'raw' ? '（生）' : it.state === 'cooked' ? '（熟）' : ''}`),
+      })),
+      營養素缺資料的項目數: lacking,
+      昨天飲水ml: y.water.ml, 飲水目標ml: s.water_goal,
+      昨天運動: y.workouts.map((w) => ({ 名稱: w.name, 分鐘: w.minutes, 消耗kcal: w.kcal, 平均心率: w.avg_hr, 內容: w.note || null })),
+      昨天步數: y.activity ? y.activity.steps : null, 步數目標: s.steps_goal,
+      昨天斷食: y.fast.done ? { 開始: y.fast.done.start_at, 結束: y.fast.done.end_at, 目標小時: y.fast.done.target_hours } : null,
+      昨晚睡眠: t.sleep ? { 入睡: t.sleep.bed, 起床: t.sleep.wake, 分鐘: t.sleep.minutes } : null,
+      前晚睡眠: y.sleep ? { 入睡: y.sleep.bed, 起床: y.sleep.wake, 分鐘: y.sleep.minutes } : null,
+      睡眠目標分鐘: s.sleep_goal_min,
+      今天早上體重kg: t.weight ? Number(t.weight.kg) : null,
+      最近14天體重: trend.rows.map((r) => ({ 日期: r.date, kg: Number(r.kg) })),
+      目標體重kg: s.weight_goal,
+      今天已記錄的運動: t.workouts.map((w) => w.name),
+      今天是否手動設為訓練日: t.training_auto ? '未設定' : t.training,
+      訓練日目標: { kcal: s.kcal_goal, protein: s.protein_goal, carb: s.carb_goal, fat: s.fat_goal },
+      休息日目標: { kcal: s.rest_kcal_goal, protein: s.rest_protein_goal, carb: s.rest_carb_goal, fat: s.rest_fat_goal },
+    },
+  };
+}
+function reviewFacts(c) {
+  const kgs = c.ctx.最近14天體重;
+  // 7 天前（或最接近 7 天前）的體重，用來看一週變化
+  const weekAgo = shiftDay(c.ctx.今天日期, -7);
+  const before = kgs.filter((r) => r.日期 <= weekAgo);
+  const first = before.length ? before[before.length - 1] : kgs.find((r) => r.日期 < c.ctx.今天日期);
+  return {
+    yday: c.yday,
+    kcal: c.y.totals.kcal, goal_kcal: c.y.goals.kcal, protein: c.y.totals.protein, carb: c.y.totals.carb, fat: c.y.totals.fat,
+    goals: c.y.goals, training: c.y.training,
+    meals: c.y.meals.length, water: c.y.water.ml, water_goal: c.y.settings.water_goal,
+    workouts: c.y.workouts.map((w) => ({ name: w.name, minutes: w.minutes, kcal: w.kcal })),
+    steps: c.y.activity ? c.y.activity.steps : null,
+    sleep_min: c.t.sleep ? c.t.sleep.minutes : null, sleep_goal: c.y.settings.sleep_goal_min,
+    weight: c.ctx.今天早上體重kg, prev_weight: c.y.weight ? Number(c.y.weight.kg) : (c.t.prev_weight ? Number(c.t.prev_weight.kg) : null),
+    trend: kgs, week_ago: first ? first.kg : null,
+  };
+}
+router.get('/review/:date', wrap(async (req, res) => {
+  const day = requireDate(req.params.date);
+  const { rows } = await query(`SELECT data, created_at FROM food_reviews WHERE day = $1`, [day]);
+  res.json(rows[0] ? { ...rows[0].data, created_at: rows[0].created_at } : null);
+}));
+router.post('/review/:date', wrap(async (req, res) => {
+  const day = requireDate(req.params.date);
+  const c = await reviewContext(day);
+  if (!c.y.meals.length && !c.y.workouts.length && !c.t.weight) throw httpError(400, '昨天沒有飲食、運動紀錄，今天也還沒量體重，沒有東西可以總結');
+  const ai = await dailyReview(c.ctx);
+  const data = { ...ai, facts: reviewFacts(c) };
+  const { rows } = await query(
+    `INSERT INTO food_reviews (day, data) VALUES ($1, $2) ON CONFLICT (day) DO UPDATE SET data = EXCLUDED.data, created_at = now() RETURNING created_at`,
+    [day, JSON.stringify(data)]
+  );
+  res.json({ ...data, created_at: rows[0].created_at });
+}));
 
 // 這天是不是訓練日（null = 自動）、分享勾選
 router.put('/day/:date/meta', wrap(async (req, res) => {

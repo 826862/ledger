@@ -9,6 +9,7 @@ import { openWorkoutModal, typeLabel } from '../modals/workout.js';
 import { openWeight, openWater, openSleep, openSteps, openFast, openQuickMenu } from '../modals/small.js';
 import { openShare } from '../modals/share.js';
 import { openNutrition } from '../modals/nutrition.js';
+import { openReview } from '../modals/review.js';
 
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 const stLabel = (s) => (s === 'raw' ? '生' : s === 'cooked' ? '熟' : '');
@@ -227,6 +228,10 @@ export default {
       ${head}
       <div class="home-main">
         ${metrics}
+        <button type="button" class="review-card" data-act="review">
+          <span class="rc-ic">${icon('sparkle', 18)}</span>
+          <span class="grow"><b>昨日總結與今天建議</b><small>${d.weight ? '依昨天飲食、運動、睡眠和今天的體重分析' : '量完體重後按這裡，AI 幫你看昨天、給今天建議'}</small></span>
+          ${icon('chev-right', 18)}</button>
         ${tab === 'food' ? foodTab : bodyTab}
         <div class="share-bar">
           <button type="button" class="share-main" id="share-btn">${icon('share', 16)} 分享給教練（產生勾選項目圖卡）</button>
@@ -250,6 +255,7 @@ export default {
       sleep: () => openSleep({ date: day, sleep: d.sleep, onSaved: reload }),
       steps: () => openSteps({ date: day, steps: a.steps, onSaved: reload }),
       nutri: () => openNutrition(d, { goalKcal }),
+      review: () => openReview(day),
       'fast-edit': () => openFast({ fast: shown, active: Boolean(fa), hours: s.fast_hours, onSaved: reload }),
     };
     el.addEventListener('click', onClick);
