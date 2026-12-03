@@ -159,6 +159,7 @@ export default {
                 ${ck(`meal:${m.id}`, `${m.category} ${m.time}`)}</span>
             </div>
             ${m.items.length ? `<button type="button" class="chips2 meal2-open" data-meal="${m.id}">${m.items.map((it) => `<span class="chip2">${esc(it.name)}${it.amount ? ` <span>(${stLabel(it.state)}${fmt(it.amount, 1)}${esc(it.unit)})</span>` : ''}</span>`).join('')}</button>` : ''}
+            ${m.protein !== null && m.protein !== undefined ? `<span class="meal2-mac"><span>蛋白質 <b>${fmt(m.protein, 1)}</b>g</span><span>碳水 <b>${fmt(m.carb, 1)}</b>g</span><span>脂肪 <b>${fmt(m.fat, 1)}</b>g</span></span>` : ''}
             ${m.note ? `<span class="meta-xs">備註：${esc(m.note)}</span>` : ''}
           </div>
         </div>

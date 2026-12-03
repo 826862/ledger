@@ -79,16 +79,16 @@ export async function openMealModal({ date, meal = null, onSaved }) {
         <input type="date" id="m-date" value="${st.date}" aria-label="用餐日期" max="${todayStr()}">
         <input type="time" id="m-time" value="${st.time}" aria-label="用餐時間"></span></div>
       <div class="tiny muted" id="m-timehint" hidden></div>
+      <div>
+        <div class="flabel-row"><span class="flabel">本餐食物細項（生重／熟重與克數）</span></div>
+        <div class="stack-s" id="m-items"></div>
+      </div>
       <div class="quick-box">
-        <div class="qhead"><b>${icon('sparkle', 14)} 常吃項目一鍵加入</b><span>點一下加入下方清單</span></div>
+        <div class="qhead"><b>${icon('plus', 14, 2.5)} 新增食物</b><span>搜尋或點常吃項目</span></div>
         <div class="search2">${icon('search', 16)}<input id="m-search" placeholder="搜尋，或打「水煮蛋1顆」" autocomplete="off" enterkeyhint="done" aria-label="搜尋食物"></div>
         <div class="ac-list2" id="m-ac" hidden></div>
         <div class="qpills" id="m-quick"></div>
-      </div>
-      <div>
-        <div class="flabel-row"><span class="flabel">本餐食物細項（生重／熟重與克數）</span>
-          <button type="button" class="txt-link" id="m-addrow">${icon('plus', 14, 2.5)}手動新增</button></div>
-        <div class="stack-s" id="m-items"></div>
+        <button type="button" class="add-row-btn" id="m-addrow">${icon('plus', 14, 2.5)}手動新增一項</button>
       </div>
       <div id="m-ai"></div>
       <div><span class="lbl-sm">備註（選填）</span><input class="in2" id="m-note" value="${esc(st.note || '')}" placeholder="例如：雞腿有點鹹" maxlength="500"></div>
@@ -169,20 +169,32 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     if (b !== null) { it.kcal = b; it.source = 'manual'; it._builtin = true; } else { it.source = null; it._builtin = false; }
   }
   const missing = () => st.items.filter((it) => String(it.name || '').trim() && (it.kcal === null || it.kcal === undefined));
+  // 只有熱量、沒有蛋白質／碳水／脂肪的項目（例如內建熱量表或手動輸入熱量）
+  const noMacro = () => st.items.filter((it) => String(it.name || '').trim() && it.kcal !== null && it.kcal !== undefined && (it.protein === null || it.protein === undefined));
+  const needAi = () => [...missing(), ...noMacro()];
   const total = () => Math.round(st.items.reduce((t, it) => t + (Number(it.kcal) || 0), 0));
+  const sumOf = (k) => st.items.reduce((t, it) => t + (Number(it[k]) || 0), 0);
   function renderTotals() {
     $('#m-kcal').textContent = fmt(total());
     $('#m-kcal2').textContent = fmt(total());
-    const miss = missing();
-    $('#m-ai').innerHTML = st.items.length ? `<div class="ai-strip"><span>${miss.length ? `${miss.length} 項還沒有熱量` : '要更準可以讓 AI 重算熱量和營養素'}</span>
-      <button type="button" class="mini-btn navy" id="m-aibtn">${icon('sparkle', 13)}${miss.length ? `AI 計算 ${miss.length} 項` : 'AI 重新計算'}</button></div>` : '';
+    const miss = missing(); const nm = noMacro(); const n = miss.length + nm.length;
+    const msg = miss.length ? `${miss.length} 項還沒有熱量${nm.length ? `、${nm.length} 項缺營養素` : ''}`
+      : nm.length ? `${nm.length} 項只有熱量，缺蛋白質／碳水／脂肪` : '要更準可以讓 AI 重算熱量和營養素';
+    $('#m-ai').innerHTML = st.items.length ? `
+      <div class="mac-sum" aria-label="本餐營養素">
+        <div><span>熱量</span><b>${fmt(total())}</b><small>kcal</small></div>
+        <div><span>蛋白質</span><b>${fmt(sumOf('protein'), 1)}</b><small>g</small></div>
+        <div><span>碳水</span><b>${fmt(sumOf('carb'), 1)}</b><small>g</small></div>
+        <div><span>脂肪</span><b>${fmt(sumOf('fat'), 1)}</b><small>g</small></div>
+      </div>
+      <div class="ai-strip"><span>${msg}${n ? '<br><small>不按也沒關係，保存時會自動用 AI 補上</small>' : ''}</span>
+      <button type="button" class="mini-btn navy" id="m-aibtn">${icon('sparkle', 13)}${n ? `AI 補齊 ${n} 項` : 'AI 重新計算'}</button></div>` : '';
   }
   function srcText(it) {
     if (it.kcal === null || it.kcal === undefined) return '';
-    if (it.source === 'ai') return 'AI 估算';
-    if (it.source === 'food') return '常吃清單';
-    if (it._builtin) return '內建熱量表';
-    return '手動';
+    const src = it.source === 'ai' ? 'AI 估算' : it.source === 'food' ? '常吃清單' : it._builtin ? '內建熱量表' : '手動';
+    const has = it.protein !== null && it.protein !== undefined;
+    return has ? `${src} ・ 蛋白質 ${fmt(it.protein, 1)}g ・ 碳水 ${fmt(it.carb, 1)}g ・ 脂肪 ${fmt(it.fat, 1)}g` : `${src} ・ 營養素待 AI 補上`;
   }
   function rowHtml(it, i) {
     const hasKcal = it.kcal !== null && it.kcal !== undefined;
@@ -204,7 +216,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     </div>`;
   }
   function renderItems() {
-    $('#m-items').innerHTML = st.items.length ? st.items.map(rowHtml).join('') : '<div class="dashed-hint">從上方點常吃食物，或按「手動新增」</div>';
+    $('#m-items').innerHTML = st.items.length ? st.items.map(rowHtml).join('') : '<div class="dashed-hint">從下方搜尋或點常吃食物加入</div>';
     renderTotals();
   }
   function refreshRow(i) {
@@ -336,7 +348,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
   $('#m-ai').addEventListener('click', (e) => {
     const btn = e.target.closest('#m-aibtn'); if (!btn) return;
     busy(btn, async () => {
-      let targets = missing();
+      let targets = needAi();
       if (!targets.length) targets = st.items.filter((it) => String(it.name || '').trim());
       try {
         const r = await api.post('/ai/estimate', {
@@ -353,6 +365,18 @@ export async function openMealModal({ date, meal = null, onSaved }) {
   // ---------- 儲存／刪除 ----------
   $('#m-save').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     try {
+      // 還沒有熱量的項目，存檔前自動請 AI 補上（AI 沒設定或失敗就照原樣存）
+      const miss = needAi();
+      if (miss.length) {
+        try {
+          const r = await api.post('/ai/estimate', {
+            category: st.category,
+            items: miss.map((it) => ({ name: it.name, amount: it.amount, unit: it.unit, state: it.state })),
+          });
+          miss.forEach((it, i) => { Object.assign(it, r.items[i], { source: 'ai' }); it._food = null; it._builtin = false; });
+          renderItems();
+        } catch { /* 略過 */ }
+      }
       const items = st.items.filter((it) => String(it.name || '').trim());
       const body = {
         date: $('#m-date').value || st.date, time: $('#m-time').value || '12:00', category: st.category, title: st.title || null,
