@@ -397,6 +397,8 @@ export async function openMealModal({ date, meal = null, onSaved }) {
       toast(saved.date !== date ? `已保存到 ${Number(saved.date.slice(5, 7))}/${Number(saved.date.slice(8))}` : '已保存');
       close();
       if (onSaved) onSaved(saved);
+      // 新增的一餐：如果正在斷食，問要不要在這餐的時間結束斷食
+      if (!editing) askEndFast(saved.date || body.date, (saved.time || body.time).slice(0, 5), onSaved);
     } catch (err) { showError(err); }
   }, '保存中…'));
 
@@ -408,6 +410,31 @@ export async function openMealModal({ date, meal = null, onSaved }) {
 
   renderPhotos(); renderPills(); renderItems();
   try { foods = await api.get('/foods?limit=40'); renderQuick(); } catch (err) { showError(err); }
+}
+
+async function askEndFast(date, time, onSaved) {
+  let f;
+  try { f = (await api.get('/fasts?limit=5')).find((x) => !x.end_at); } catch { return; }
+  if (!f) return;
+  const start = new Date(f.start_at);
+  let end = new Date(`${date}T${time}:00`);
+  if (end > new Date()) end = new Date();
+  if (end <= start) return;
+  const mins = Math.round((end - start) / 60000);
+  const left = f.target_hours * 60 - mins;
+  const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const { $, close } = panel({
+    center: true, title: `${icon('timer', 16)} 要結束斷食嗎？`,
+    body: `<div class="fast-ask">
+      <div class="fa-big">${Math.floor(mins / 60)}<small> 小時 </small>${mins % 60}<small> 分</small></div>
+      <div class="tiny muted">${start.getMonth() + 1}/${start.getDate()} ${hhmm(start)} 開始 → 這餐 ${hhmm(end)}</div>
+      <div class="fa-tag ${left <= 0 ? 'ok' : ''}">${left <= 0 ? `已達成 ${f.target_hours} 小時目標` : `離 ${f.target_hours} 小時目標還差 ${Math.floor(left / 60) ? `${Math.floor(left / 60)} 小時 ` : ''}${left % 60} 分`}</div></div>`,
+    foot: `<div class="two-btn"><button type="button" class="ghost-btn" data-close>繼續斷食</button><button type="button" class="navy-btn" id="fa-end">在 ${hhmm(end)} 結束</button></div>`,
+  });
+  $('.panel-foot [data-close]').addEventListener('click', close);
+  $('#fa-end').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    try { await api.post(`/fasts/${f.id}/stop`, { at: end.toISOString() }); toast('斷食結束'); close(); if (onSaved) onSaved(); } catch (err) { showError(err); }
+  }));
 }
 
 // 一餐裡缺熱量或缺蛋白質／碳水／脂肪的項目

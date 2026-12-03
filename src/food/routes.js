@@ -14,7 +14,33 @@ const UNITS = ['g', 'ml', '個', '份', '顆', '片', '杯', '碗'];
 // 設定
 // ---------------------------------------------------------------------
 router.get('/settings', wrap(async (req, res) => res.json(await getSettings())));
-router.put('/settings', wrap(async (req, res) => res.json(await saveSettings(req.body))));
+// 改熱量／營養素目標前，先把「今天以前、有紀錄的日子」用的舊目標存起來，過去的紀錄就不會跟著變
+const GOAL_KEYS = ['kcal', 'protein', 'carb', 'fat'];
+function goalSets(s) {
+  return {
+    train: Object.fromEntries(GOAL_KEYS.map((k) => [k, s[`${k}_goal`]])),
+    rest: Object.fromEntries(GOAL_KEYS.map((k) => [k, s[`rest_${k}_goal`]])),
+  };
+}
+async function freezePastGoals() {
+  const old = goalSets(await getSettings());
+  await query(
+    `INSERT INTO day_meta (day, goals)
+     SELECT d, $1::jsonb FROM (
+       SELECT eaten_at::date AS d FROM meals
+       UNION SELECT day FROM weights
+       UNION SELECT logged_at::date FROM water_logs
+       UNION SELECT start_at::date FROM workouts WHERE hidden = FALSE
+     ) x WHERE d < CURRENT_DATE
+     ON CONFLICT (day) DO UPDATE SET goals = COALESCE(day_meta.goals, EXCLUDED.goals)`,
+    [JSON.stringify(old)]
+  );
+}
+router.put('/settings', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (GOAL_KEYS.some((k) => `${k}_goal` in b || `rest_${k}_goal` in b)) await freezePastGoals();
+  res.json(await saveSettings(b));
+}));
 
 // ---------------------------------------------------------------------
 // 餐點
@@ -315,14 +341,14 @@ async function dayData(day) {
     query(`SELECT day, to_char(bed_at, 'HH24:MI') AS bed, to_char(wake_at, 'HH24:MI') AS wake, minutes, quality, source FROM sleeps WHERE day = $1`, [day]),
     query('SELECT day, steps, active_kcal, exercise_min, updated_at FROM daily_activity WHERE day = $1', [day]),
     query(`${WORKOUT_SUMMARY} WHERE w.hidden = FALSE AND w.start_at::date = $1 ORDER BY w.start_at`, [day]),
-    query('SELECT training, share FROM day_meta WHERE day = $1', [day]),
+    query('SELECT training, share, goals, goal_custom FROM day_meta WHERE day = $1', [day]),
   ]);
-  const m = meta.rows[0] || { training: null, share: {} };
+  const m = meta.rows[0] || { training: null, share: {}, goals: null, goal_custom: null };
   // 訓練日：手動指定優先，沒指定就看這天有沒有運動
   const training = m.training === null ? workouts.rows.length > 0 : m.training;
-  const goals = training
-    ? { kcal: settings.kcal_goal, protein: settings.protein_goal, carb: settings.carb_goal, fat: settings.fat_goal }
-    : { kcal: settings.rest_kcal_goal, protein: settings.rest_protein_goal, carb: settings.rest_carb_goal, fat: settings.rest_fat_goal };
+  // 目標：這天自訂的 > 改設定前存下來的 > 現在的設定
+  const sets = m.goals || goalSets(settings);
+  const goals = m.goal_custom || (training ? sets.train : sets.rest);
   const totals = { kcal: 0, protein: 0, carb: 0, fat: 0 };
   for (const m of meals.rows) for (const k of Object.keys(totals)) totals[k] += m[k] || 0;
   for (const k of Object.keys(totals)) totals[k] = round1(totals[k]);
@@ -343,6 +369,9 @@ async function dayData(day) {
     training,
     training_auto: m.training === null,
     goals,
+    goal_sets: sets,
+    goals_custom: Boolean(m.goal_custom),
+    goals_frozen: Boolean(m.goals),
     share: m.share || {},
   };
 }
@@ -436,12 +465,20 @@ router.put('/day/:date/meta', wrap(async (req, res) => {
   const hasTraining = 'training' in b;
   const training = hasTraining && b.training !== null ? Boolean(b.training) : null;
   const share = b.share && typeof b.share === 'object' ? JSON.stringify(b.share) : null;
+  // 這天自訂目標：傳 null 代表恢復成訓練日／休息日目標
+  const hasCustom = 'goal_custom' in b;
+  let custom = null;
+  if (hasCustom && b.goal_custom) {
+    custom = Object.fromEntries(GOAL_KEYS.map((k) => [k, Math.max(0, Math.round(num(b.goal_custom[k]) || 0))]));
+    if (!custom.kcal) throw httpError(400, '請填熱量目標');
+  }
   await query(
-    `INSERT INTO day_meta (day, training, share) VALUES ($1, $2, COALESCE($3::jsonb, '{}'::jsonb))
+    `INSERT INTO day_meta (day, training, share, goal_custom) VALUES ($1, $2, COALESCE($3::jsonb, '{}'::jsonb), $5::jsonb)
      ON CONFLICT (day) DO UPDATE SET
        training = CASE WHEN $4 THEN EXCLUDED.training ELSE day_meta.training END,
-       share = CASE WHEN $3::jsonb IS NULL THEN day_meta.share ELSE day_meta.share || $3::jsonb END`,
-    [day, training, share, hasTraining]
+       share = CASE WHEN $3::jsonb IS NULL THEN day_meta.share ELSE day_meta.share || $3::jsonb END,
+       goal_custom = CASE WHEN $6 THEN EXCLUDED.goal_custom ELSE day_meta.goal_custom END`,
+    [day, training, share, hasTraining, custom ? JSON.stringify(custom) : null, hasCustom]
   );
   res.json({ ok: true });
 }));
@@ -463,6 +500,18 @@ router.get('/days', wrap(async (req, res) => {
       ORDER BY d`,
     [from, to]
   );
+  // 每天的熱量目標（月曆判斷有沒有超過用），規則和 dayData 一樣
+  const [settings, metas] = await Promise.all([
+    getSettings(),
+    query(`SELECT to_char(day, 'YYYY-MM-DD') AS date, training, goals, goal_custom FROM day_meta WHERE day BETWEEN $1 AND $2`, [from, to]),
+  ]);
+  const byDay = Object.fromEntries(metas.rows.map((r) => [r.date, r]));
+  const cur = goalSets(settings);
+  for (const r of rows) {
+    const mt = byDay[r.date] || {};
+    const training = mt.training === null || mt.training === undefined ? r.workouts > 0 : mt.training;
+    r.goal_kcal = mt.goal_custom ? mt.goal_custom.kcal : ((mt.goals || cur)[training ? 'train' : 'rest'] || {}).kcal;
+  }
   res.json(rows);
 }));
 

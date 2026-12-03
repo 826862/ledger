@@ -180,6 +180,10 @@ CREATE TABLE IF NOT EXISTS day_meta (
   training  BOOLEAN,
   share     JSONB   NOT NULL DEFAULT '{}'
 );
+-- goals：改設定前那天用的訓練日／休息日目標（改目標不會影響過去的紀錄）
+-- goal_custom：只有這一天自訂的目標（例如吃外食那天）
+ALTER TABLE day_meta ADD COLUMN IF NOT EXISTS goals JSONB;
+ALTER TABLE day_meta ADD COLUMN IF NOT EXISTS goal_custom JSONB;
 
 -- 早上的「昨日總結」：AI 產生的結果存起來，重開不用再算一次
 CREATE TABLE IF NOT EXISTS food_reviews (

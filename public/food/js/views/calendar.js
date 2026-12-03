@@ -44,7 +44,7 @@ export default {
         <div class="cal-grid">
           ${Array.from({ length: blanks }, () => '<span></span>').join('')}
           ${days.map((d) => {
-            const over = d.meals && d.kcal > settings.kcal_goal;
+            const over = d.meals && d.kcal > (d.goal_kcal || settings.kcal_goal);
             return `<a href="#/?d=${d.date}" class="cal-day ${d.date === today ? 'today' : ''}" aria-label="${Number(d.date.slice(8))} 日${d.meals ? `，${d.kcal} 大卡` : ''}">
               <b>${Number(d.date.slice(8))}</b>
               <span class="${over ? 'over' : ''}">${d.meals ? fmt(d.kcal) : ''}</span>

@@ -6,7 +6,7 @@ import {
 } from '../ui.js';
 import { openMealModal, lacksMacros, fillMacros } from '../modals/meal.js';
 import { openWorkoutModal, typeLabel } from '../modals/workout.js';
-import { openWeight, openWater, openSleep, openSteps, openFast, openQuickMenu } from '../modals/small.js';
+import { openWeight, openWater, openSleep, openSteps, openFast, openQuickMenu, openDayGoal } from '../modals/small.js';
 import { openShare } from '../modals/share.js';
 import { openNutrition } from '../modals/nutrition.js';
 import { openReview } from '../modals/review.js';
@@ -98,6 +98,7 @@ export default {
         <div class="mhead"><span class="mlabel strong">${icon('utensils', 14)} 今日熱量</span>
           <button type="button" class="daytype ${d.training ? 'train' : 'rest'}" id="daytype" aria-label="切換訓練日或休息日">
             ${d.training ? '訓練日' : '休息日'}${d.training_auto ? '・自動' : ''} ${icon('refresh', 11, 2.5)}</button></div>
+        ${d.goals_custom ? `<div class="custom-goal-tag">${icon('pen', 11)} 這天用自訂目標</div>` : ''}
         <div class="goal-row">
           <div class="ring-wrap">${ring(96, 9, goalKcal ? eaten / goalKcal : 0, eaten > goalKcal ? '#E11D48' : '#232946', '#EEF0F6', `已攝取 ${fmt(eaten)} 大卡，目標 ${fmt(goalKcal)} 大卡`)}
             <div class="ring-center"><b style="font-size:18px">${fmt(eaten)}</b><span>/ ${fmt(goalKcal)}</span></div></div>
@@ -107,7 +108,8 @@ export default {
             ${macro('碳水', d.totals.carb, g.carb, '#F59E0B')}
             ${macro('脂肪', d.totals.fat, g.fat, '#94A3B8')}
             ${d.meals.some(lacksMacros) ? `<button type="button" class="fillmac-btn" data-fillmac="all">${icon('sparkle', 12)} ${d.meals.filter(lacksMacros).length} 餐缺營養素，AI 一次補齊</button>` : ''}
-            <button type="button" class="nu-link" data-act="nutri">營養分析 ${icon('chev-right', 12, 2.5)}</button>
+            <div class="goal-links"><button type="button" class="nu-link" data-act="goal-edit">${icon('sliders', 12, 2.5)} 調整這天目標</button>
+              <button type="button" class="nu-link" data-act="nutri">營養分析 ${icon('chev-right', 12, 2.5)}</button></div>
           </div>
         </div>
       </section>`;
@@ -255,6 +257,7 @@ export default {
       sleep: () => openSleep({ date: day, sleep: d.sleep, onSaved: reload }),
       steps: () => openSteps({ date: day, steps: a.steps, onSaved: reload }),
       nutri: () => openNutrition(d, { goalKcal }),
+      'goal-edit': () => openDayGoal({ date: day, d, onSaved: reload }),
       review: () => openReview(day),
       'fast-edit': () => openFast({ fast: shown, active: Boolean(fa), hours: s.fast_hours, onSaved: reload }),
     };
@@ -270,7 +273,7 @@ export default {
       const t = e.target;
       const act = t.closest('[data-act]');
       if (act) { actions[act.dataset.act](); return; }
-      if (t.closest('#fab')) { openQuickMenu({ date: day, actions }); return; }
+      if (t.closest('#fab')) { openQuickMenu({ date: day, actions: { ...actions, fast: toggleFast }, fastActive: Boolean(fa) }); return; }
       if (t.closest('#share-btn')) { openShare(d, on); return; }
       const fm = t.closest('[data-fillmac]');
       if (fm) {
@@ -316,7 +319,9 @@ export default {
         try { await api.put(`/fasts/${fa.id}`, { start_at: ns.toISOString(), end_at: null }); reload(); } catch (err) { showError(err); }
         return;
       }
-      if (t.closest('#fast-toggle')) {
+      if (t.closest('#fast-toggle')) toggleFast();
+    }
+    async function toggleFast() {
         try {
           if (fa) {
             const mins = (Date.now() - new Date(fa.start_at)) / 60000;
@@ -326,7 +331,6 @@ export default {
           } else { await api.post('/fasts/start', { target_hours: s.fast_hours }); toast('開始斷食'); }
           reload();
         } catch (err) { showError(err); }
-      }
     }
     async function onChange(e) {
       const c = e.target.closest('[data-share]');

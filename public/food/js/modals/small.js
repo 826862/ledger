@@ -175,8 +175,9 @@ export function openFast({ fast, active, hours, onSaved }) {
 }
 
 // ＋ 快捷選單
-export function openQuickMenu({ date, actions }) {
+export function openQuickMenu({ date, actions, fastActive }) {
   const items = [
+    ['fast', 'timer', '#FEF3C7', '#D97706', fastActive ? '結束斷食' : '開始斷食', fastActive ? '現在結束這次斷食' : '從現在開始計時', fastActive ? 'check' : 'plus'],
     ['meal', 'utensils', '#ECFDF5', '#059669', '新增飲食紀錄', '生重／熟重克數、常吃一鍵加入、自動算熱量', 'plus'],
     ['workout', 'dumbbell', '#FFF7ED', '#F97316', '新增運動／重訓課表', '截圖讀取 Apple Watch，或自由輸入課表', 'plus'],
     ['water', 'drop', '#F0F9FF', '#0EA5E9', '調整飲水紀錄', '直接修改總量、增減或歸零', 'sliders'],
@@ -191,4 +192,32 @@ export function openQuickMenu({ date, actions }) {
   });
   dlg.querySelector('.panel-head').style.display = 'none';
   dlg.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => { close(); actions[b.dataset.a](); }));
+}
+
+// 只調整這一天的目標（例如今天吃外食），不會動到設定裡的訓練日／休息日目標，也不會影響其他天
+export function openDayGoal({ date, d, onSaved }) {
+  const g = d.goals;
+  const base = d.goal_sets ? (d.training ? d.goal_sets.train : d.goal_sets.rest) : g;
+  const F = [['kcal', '熱量', 'kcal'], ['protein', '蛋白質', 'g'], ['carb', '碳水', 'g'], ['fat', '脂肪', 'g']];
+  const { $, close } = panel({
+    center: true, title: `${icon('sliders', 16)} 調整這天的目標`,
+    body: `
+      <p class="tiny muted" style="margin:0">只改 ${zhDate(date)} 這一天，例如吃外食、聚餐的日子。設定裡的訓練日／休息日目標和其他天都不會變。</p>
+      <div class="grid2">${F.map(([k, l, u]) => `<label class="field"><span>${l}（${u}）</span><input class="in2" id="dg-${k}" inputmode="numeric" value="${g[k] ?? ''}"></label>`).join('')}</div>
+      <div class="tiny muted">原本${d.training ? '訓練日' : '休息日'}目標：${fmt(base.kcal)} kcal・蛋白質 ${fmt(base.protein)}g・碳水 ${fmt(base.carb)}g・脂肪 ${fmt(base.fat)}g</div>
+      ${d.goals_custom ? '<button type="button" class="rose-btn" id="dg-reset" style="align-self:center;height:34px">恢復原本的目標</button>' : ''}`,
+    foot: '<div class="two-btn"><button type="button" class="ghost-btn" data-close>取消</button><button type="button" class="navy-btn" id="dg-ok">只套用這一天</button></div>',
+  });
+  $('.panel-foot [data-close]').addEventListener('click', close);
+  const reset = $('#dg-reset');
+  if (reset) reset.addEventListener('click', () => busy(reset, async () => {
+    try { await api.put(`/day/${date}/meta`, { goal_custom: null }); toast('已恢復原本目標'); close(); onSaved(); } catch (err) { showError(err); }
+  }));
+  $('#dg-ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    try {
+      const goal = Object.fromEntries(F.map(([k]) => [k, Number($(`#dg-${k}`).value) || 0]));
+      await api.put(`/day/${date}/meta`, { goal_custom: goal });
+      toast('這天的目標已更新'); close(); onSaved();
+    } catch (err) { showError(err); }
+  }));
 }
