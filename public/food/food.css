@@ -707,6 +707,10 @@ textarea.in2 { height: auto; padding: 12px; font-size: 13px; line-height: 1.6; f
 .gbox { display: inline-flex; align-items: center; gap: 3px; height: 34px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: #fff; font-size: 12px; color: var(--faint); font-weight: 700; }
 .gbox input { width: 46px; border: none; background: transparent; text-align: right; font-size: 15px; font-weight: 800; color: var(--navy); padding: 0; }
 .gbox input:focus { outline: none; }
+.gbox select { -webkit-appearance: none; appearance: none; border: none; background: transparent; font: inherit; font-size: 12px; font-weight: 700; color: var(--faint); padding: 0 10px 0 1px; min-width: 0;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 4px top 50%, right 0 top 50%; background-size: 4px 4px; background-repeat: no-repeat; }
+.gbox select:focus { outline: none; color: var(--navy); }
 .gbox.kc { background: var(--mint-soft); border-color: #A7F3D0; color: var(--mint); font-size: 10px; }
 .gbox.kc input { color: var(--mint-ink); width: 46px; }
 .gbox.kc.empty { background: #fff; border-style: dashed; }
@@ -739,3 +743,27 @@ textarea.in2 { height: auto; padding: 12px; font-size: 13px; line-height: 1.6; f
 .spinner i { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--navy); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .render-host { position: fixed; left: -10000px; top: 0; width: 420px; z-index: -1; pointer-events: none; }
+
+/* 用餐日期＋時間 */
+.dt-pair { display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
+.dt-pair input[type=date] { width: 128px; }
+.dt-pair input[type=time] { width: 84px; }
+/* 營養分析 */
+.nu-link { border: none; background: none; padding: 2px 0 0; font-size: 11px; font-weight: 800; color: var(--navy); display: inline-flex; align-items: center; gap: 2px; align-self: flex-end; }
+.nu-sec { display: flex; flex-direction: column; gap: 8px; }
+.nu-sec h3 { margin: 0; font-size: 13px; font-weight: 800; color: var(--navy); }
+.nu-row { display: grid; grid-template-columns: 52px 1fr auto; gap: 8px; align-items: center; font-size: 12px; font-weight: 700; }
+.nu-row .v { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.nu-split { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: #EEF0F6; }
+.nu-split i { display: block; height: 100%; }
+.nu-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); font-weight: 600; }
+.nu-legend b { color: var(--ink-2); }
+.nu-dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 4px; vertical-align: 0; }
+.nu-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.nu-table th { text-align: right; font-size: 10px; color: var(--faint); font-weight: 700; padding: 0 0 4px; }
+.nu-table th:first-child, .nu-table td:first-child { text-align: left; }
+.nu-table td { text-align: right; padding: 7px 0; border-top: 1px solid var(--line); font-weight: 700; color: var(--ink-2); }
+.nu-table td:first-child { color: var(--navy); font-weight: 800; }
+.nu-table td small { color: var(--faint); font-weight: 600; }
+.nu-tip { background: var(--soft); border-radius: 12px; padding: 10px 12px; font-size: 12px; color: var(--ink-2); line-height: 1.6; }
+.nu-tip.warn { background: #FFF7ED; color: #9A3412; }

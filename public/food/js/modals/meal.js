@@ -1,10 +1,21 @@
 // 新增／編輯一餐（底部彈出）
 import { api } from '../api.js';
-import { esc, fmt, icon, toast, showError, busy, panel, compressImage, nowTime, todayStr, FULLNESS } from '../ui.js';
+import { esc, fmt, icon, toast, showError, busy, panel, compressImage, nowTime, todayStr, FULLNESS, photoTakenAt } from '../ui.js';
 import { builtinKcal } from '../fooddb.js';
 
 export const CATEGORIES = ['早餐', '早午餐', '午餐', '午晚餐', '晚餐', '宵夜', '零食/飲料', '營養劑'];
 const NUTRI = ['kcal', 'protein', 'carb', 'fat'];
+export const UNITS = ['g', '顆', '個', '份', '片', '杯', '碗', 'ml'];
+
+// 「水煮蛋1顆」「小籠包 4個」「雞胸肉 120g」→ 名稱、數量、單位
+export function splitAmount(text) {
+  const m = String(text || '').trim().match(/^(.+?)\s*[x×*]?\s*(\d+(?:\.\d+)?)\s*(顆|個|份|片|杯|碗|g|G|克|公克|ml|ML|毫升|cc)?$/);
+  if (!m || !m[1].trim()) return { name: String(text || '').trim(), amount: null, unit: null };
+  let unit = m[3] || null;
+  if (unit && /^(g|G|克|公克)$/.test(unit)) unit = 'g';
+  if (unit && /^(ml|ML|毫升|cc)$/.test(unit)) unit = 'ml';
+  return { name: m[1].trim(), amount: Number(m[2]), unit };
+}
 const basisOf = (unit) => (unit === 'g' || unit === 'ml' ? 100 : 1);
 const r1 = (v) => Math.round(v * 10) / 10;
 const stateLabel = (s) => (s === 'raw' ? '生重' : s === 'cooked' ? '熟重' : '');
@@ -19,8 +30,9 @@ export function suggestCategory(time) {
   return '宵夜';
 }
 
-function fromFood(food, amount, state) {
+function fromFood(food, amount, state, unit) {
   if (!amount) return null;
+  if (unit && food.unit && unit !== food.unit) return null; // 單位不同（例如存的是 g，這次填顆）就不能直接換算
   let src = state === 'cooked' ? 'cooked' : 'raw';
   if (food[`${src}_kcal`] === null) {
     const other = src === 'raw' ? 'cooked' : 'raw';
@@ -45,7 +57,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
   const time0 = date === todayStr() ? nowTime() : '12:30';
   const st = editing ? {
     ...meal,
-    items: meal.items.map((it) => ({ ...it, _per: perBasis(it), _perState: it.state })),
+    items: meal.items.map((it) => ({ ...it, _per: perBasis(it), _perState: it.state, _perUnit: it.unit })),
     removedPhotos: [], newPhotos: [],
   } : {
     date, time: time0, category: suggestCategory(time0), fullness: null, note: '',
@@ -53,6 +65,8 @@ export async function openMealModal({ date, meal = null, onSaved }) {
   };
   if (!CATEGORIES.includes(st.category)) CATEGORIES.push(st.category);
   let foods = [];
+  let timeTouched = false;
+  let catTouched = editing;
 
   const { $, close } = panel({
     title: editing ? '編輯飲食紀錄' : '新增飲食紀錄',
@@ -61,10 +75,13 @@ export async function openMealModal({ date, meal = null, onSaved }) {
       <div id="m-photos"></div>
       <div><span class="flabel">餐別分類</span><div class="pills" id="m-cats"></div></div>
       <div><span class="flabel">飽足感</span><div class="grid4b" id="m-full"></div></div>
-      <label class="soft-row"><span>用餐時間</span><input type="time" id="m-time" value="${st.time}"></label>
+      <div class="soft-row"><span>用餐時間</span><span class="dt-pair">
+        <input type="date" id="m-date" value="${st.date}" aria-label="用餐日期" max="${todayStr()}">
+        <input type="time" id="m-time" value="${st.time}" aria-label="用餐時間"></span></div>
+      <div class="tiny muted" id="m-timehint" hidden></div>
       <div class="quick-box">
         <div class="qhead"><b>${icon('sparkle', 14)} 常吃項目一鍵加入</b><span>點一下加入下方清單</span></div>
-        <div class="search2">${icon('search', 16)}<input id="m-search" placeholder="輸入第一個字搜尋常吃清單" autocomplete="off" enterkeyhint="done" aria-label="搜尋食物"></div>
+        <div class="search2">${icon('search', 16)}<input id="m-search" placeholder="輸入第一個字搜尋，也可以打「水煮蛋1顆」" autocomplete="off" enterkeyhint="done" aria-label="搜尋食物"></div>
         <div class="ac-list2" id="m-ac" hidden></div>
         <div class="qpills" id="m-quick"></div>
       </div>
@@ -106,7 +123,20 @@ export async function openMealModal({ date, meal = null, onSaved }) {
   });
   $('#m-photos').addEventListener('change', async (e) => {
     if (e.target.id !== 'm-file') return;
-    for (const f of [...e.target.files]) {
+    const files = [...e.target.files];
+    // 新增的一餐、還沒手動改過時間：用第一張照片的拍攝時間
+    if (!editing && !timeTouched && files.length) {
+      const t = await photoTakenAt(files[0]);
+      if (t && t.date <= todayStr()) {
+        $('#m-date').value = t.date; $('#m-time').value = t.time;
+        st.date = t.date; st.time = t.time;
+        if (!catTouched) { st.category = suggestCategory(t.time); if (!CATEGORIES.includes(st.category)) CATEGORIES.push(st.category); renderPills(); }
+        const hint = $('#m-timehint');
+        hint.hidden = false;
+        hint.textContent = `已帶入照片的拍攝時間：${Number(t.date.slice(5, 7))}/${Number(t.date.slice(8))} ${t.time}${t.date !== date ? '（跟目前看的日期不同，會存到那一天）' : ''}`;
+      }
+    }
+    for (const f of files) {
       try { const blob = await compressImage(f); st.newPhotos.push({ blob, url: URL.createObjectURL(blob) }); } catch (err) { showError(err); }
     }
     renderPhotos();
@@ -117,22 +147,24 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     $('#m-cats').innerHTML = CATEGORIES.map((c) => `<button type="button" class="pill2 ${st.category === c ? 'on' : ''}" data-cat="${esc(c)}" aria-pressed="${st.category === c}">${esc(c)}</button>`).join('');
     $('#m-full').innerHTML = FULLNESS.map((f, i) => `<button type="button" class="${st.fullness === i + 1 ? 'on' : ''}" data-full="${i + 1}" aria-pressed="${st.fullness === i + 1}">${f}</button>`).join('');
   }
-  $('#m-cats').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { st.category = b.dataset.cat; renderPills(); } });
+  $('#m-cats').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { st.category = b.dataset.cat; catTouched = true; renderPills(); } });
+  $('#m-time').addEventListener('change', () => { timeTouched = true; $('#m-timehint').hidden = true; });
+  $('#m-date').addEventListener('change', () => { timeTouched = true; $('#m-timehint').hidden = true; });
   $('#m-full').addEventListener('click', (e) => { const b = e.target.closest('[data-full]'); if (b) { const v = Number(b.dataset.full); st.fullness = st.fullness === v ? null : v; renderPills(); } });
 
   // ---------- 食物細項 ----------
   function recalc(it) {
     if (it._food) {
-      const v = fromFood(it._food, it.amount, it.state);
-      if (v) { Object.assign(it, v, { source: 'food' }); it._per = perBasis(it); it._perState = it.state; return; }
+      const v = fromFood(it._food, it.amount, it.state, it.unit);
+      if (v) { Object.assign(it, v, { source: 'food' }); it._per = perBasis(it); it._perState = it.state; it._perUnit = it.unit; return; }
     }
-    if (it._per && it._perState === it.state && it.amount) {
+    if (it._per && it._perState === it.state && it._perUnit === it.unit && it.amount) {
       const k = it.amount / basisOf(it.unit);
       for (const n of NUTRI) it[n] = it._per[n] === null ? null : r1(it._per[n] * k);
       if (it.kcal !== null) it.kcal = Math.round(it.kcal);
       return;
     }
-    const b = it.unit === 'g' ? builtinKcal(it.name, it.state, it.amount) : null;
+    const b = builtinKcal(it.name, it.state, it.amount, it.unit);
     for (const n of NUTRI) it[n] = null;
     if (b !== null) { it.kcal = b; it.source = 'manual'; it._builtin = true; } else { it.source = null; it._builtin = false; }
   }
@@ -163,8 +195,9 @@ export async function openMealModal({ date, meal = null, onSaved }) {
       <div class="frow-bot">
         ${it.unit === 'g' ? `<div class="rc2" role="radiogroup" aria-label="生重或熟重">
           <button type="button" role="radio" aria-checked="${it.state === 'raw'}" class="${it.state === 'raw' ? 'on' : ''}" data-st="raw">生重</button>
-          <button type="button" role="radio" aria-checked="${it.state === 'cooked'}" class="${it.state === 'cooked' ? 'on' : ''}" data-st="cooked">熟重</button></div>` : `<span class="frow-src">單位：${esc(it.unit)}</span>`}
-        <label class="gbox"><input inputmode="decimal" value="${it.amount ?? ''}" data-f="amount" aria-label="${esc(it.name)} 克數" placeholder="0">${esc(it.unit)}</label>
+          <button type="button" role="radio" aria-checked="${it.state === 'cooked'}" class="${it.state === 'cooked' ? 'on' : ''}" data-st="cooked">熟重</button></div>` : '<span style="flex:1"></span>'}
+        <span class="gbox"><input inputmode="decimal" value="${it.amount ?? ''}" data-f="amount" aria-label="${esc(it.name)} 數量" placeholder="0">
+          <select data-f="unit" aria-label="${esc(it.name)} 單位">${UNITS.map((u) => `<option ${u === it.unit ? 'selected' : ''}>${u}</option>`).join('')}${UNITS.includes(it.unit) ? '' : `<option selected>${esc(it.unit)}</option>`}</select></span>
         <label class="gbox kc ${hasKcal ? '' : 'empty'}"><input inputmode="numeric" value="${hasKcal ? it.kcal : ''}" data-f="kcal" aria-label="${esc(it.name)} 熱量" placeholder="?">kcal</label>
       </div>
       <div class="frow-src" data-src>${srcText(it)}</div>
@@ -183,6 +216,17 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     row.querySelector('[data-src]').textContent = srcText(it);
     renderTotals();
   }
+  // 名稱欄打「水煮蛋1顆」，離開欄位時自動拆成名稱＋數量＋單位
+  $('#m-items').addEventListener('focusout', (e) => {
+    if (e.target.dataset.f !== 'name') return;
+    const row = e.target.closest('.frow');
+    const it = st.items[Number(row.dataset.i)];
+    const sp = splitAmount(it.name);
+    if (sp.amount === null) return;
+    it.name = sp.name; it.amount = sp.amount;
+    if (sp.unit) { it.unit = sp.unit; it.state = sp.unit === 'g' ? (it.state || 'cooked') : null; }
+    recalc(it); renderItems();
+  });
   $('#m-items').addEventListener('input', (e) => {
     const row = e.target.closest('.frow'); if (!row) return;
     const i = Number(row.dataset.i); const it = st.items[i]; const f = e.target.dataset.f;
@@ -192,9 +236,17 @@ export async function openMealModal({ date, meal = null, onSaved }) {
       it.kcal = e.target.value === '' ? null : Number(e.target.value);
       it.source = it.kcal === null ? null : 'manual'; it._food = null; it._builtin = false;
       for (const n of ['protein', 'carb', 'fat']) it[n] = null;
-      it._per = perBasis(it); it._perState = it.state;
+      it._per = perBasis(it); it._perState = it.state; it._perUnit = it.unit;
       refreshRow(i);
     }
+  });
+  $('#m-items').addEventListener('change', (e) => {
+    if (e.target.dataset.f !== 'unit') return;
+    const row = e.target.closest('.frow');
+    const it = st.items[Number(row.dataset.i)];
+    it.unit = e.target.value;
+    it.state = it.unit === 'g' ? (it.state || 'cooked') : null;
+    recalc(it); renderItems();
   });
   $('#m-items').addEventListener('click', (e) => {
     const row = e.target.closest('.frow'); if (!row) return;
@@ -205,10 +257,11 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     if (sb) { it.state = sb.dataset.st; recalc(it); renderItems(); }
   });
 
-  function addFood(f) {
+  function addFood(f, sp = null) {
+    const unit = (sp && sp.unit) || f.unit || 'g';
     const it = {
-      name: f.name, unit: f.unit || 'g', amount: f.last_amount,
-      state: (f.unit || 'g') === 'g' ? (f.last_state || (f.cooked_kcal !== null ? 'cooked' : 'raw')) : null,
+      name: f.name, unit, amount: sp && sp.amount !== null ? sp.amount : f.last_amount,
+      state: unit === 'g' ? (f.last_state || (f.cooked_kcal !== null ? 'cooked' : 'raw')) : null,
       kcal: null, protein: null, carb: null, fat: null, source: null, food_id: f.id, _food: f, pin: f.pinned,
     };
     recalc(it);
@@ -216,11 +269,22 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     renderItems();
     if (!it.amount) $(`#m-items .frow[data-i="${st.items.length - 1}"] [data-f="amount"]`).focus();
   }
-  function addBlank(name = '') {
-    st.items.push({ name, unit: 'g', amount: null, state: 'cooked', kcal: null, protein: null, carb: null, fat: null, source: null });
+  function addBlank(text = '') {
+    const sp = splitAmount(text);
+    const unit = sp.unit || (sp.amount !== null ? guessUnit(sp.name) : 'g');
+    const it = { name: sp.name, unit, amount: sp.amount, state: unit === 'g' ? 'cooked' : null, kcal: null, protein: null, carb: null, fat: null, source: null };
+    recalc(it);
+    st.items.push(it);
     renderItems();
     const row = $(`#m-items .frow[data-i="${st.items.length - 1}"]`);
-    row.querySelector(name ? '[data-f="amount"]' : '[data-f="name"]').focus();
+    if (!text) row.querySelector('[data-f="name"]').focus();
+    else if (it.amount === null) row.querySelector('[data-f="amount"]').focus();
+  }
+  // 只打數字沒打單位時：蛋、包子、水餃這類用「顆／個」，其他用 g
+  function guessUnit(name) {
+    if (/蛋|奇異果|芭樂|蘋果|橘子|柳丁/.test(name)) return '顆';
+    if (/包|餃|餛飩|饅頭|飯糰|壽司|雞塊|吐司/.test(name)) return '個';
+    return 'g';
   }
   $('#m-addrow').addEventListener('click', () => addBlank());
 
@@ -241,9 +305,9 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     if (!q) { ac.hidden = true; return; }
     timer = setTimeout(async () => {
       try {
-        acFoods = await api.get(`/foods?q=${encodeURIComponent(q)}&limit=8`);
+        acFoods = await api.get(`/foods?q=${encodeURIComponent(splitAmount(q).name)}&limit=8`);
         if (search.value.trim() !== q) return;
-        const exact = acFoods.some((f) => f.name === q);
+        const exact = acFoods.some((f) => f.name === q || f.name === splitAmount(q).name);
         ac.innerHTML = acFoods.map((f, i) => `<button type="button" class="ac-opt" data-k="${i}"><span>${esc(f.name)}</span>
             <span class="tiny muted">${f.last_amount ? `上次 ${f.last_state ? stateLabel(f.last_state) : ''} ${fmt(f.last_amount)}${esc(f.unit)}` : ''}</span></button>`).join('')
           + (exact ? '' : `<button type="button" class="ac-opt new" data-new>${icon('plus', 14)}新增「${esc(q)}」</button>`);
@@ -255,13 +319,14 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     const q = search.value.trim(); if (!q) return;
-    const f = acFoods.find((x) => x.name === q);
-    if (f) addFood(f); else addBlank(q);
+    const sp = splitAmount(q);
+    const f = acFoods.find((x) => x.name === q || x.name === sp.name);
+    if (f) addFood(f, sp); else addBlank(q);
     search.value = ''; ac.hidden = true;
   });
   ac.addEventListener('click', (e) => {
     const o = e.target.closest('[data-k]');
-    if (o) addFood(acFoods[Number(o.dataset.k)]);
+    if (o) addFood(acFoods[Number(o.dataset.k)], splitAmount(search.value));
     else if (e.target.closest('[data-new]')) addBlank(search.value.trim());
     else return;
     search.value = ''; ac.hidden = true;
@@ -278,7 +343,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
           category: st.category,
           items: targets.map((it) => ({ name: it.name, amount: it.amount, unit: it.unit, state: it.state })),
         });
-        targets.forEach((it, i) => { Object.assign(it, r.items[i], { source: 'ai' }); it._food = null; it._builtin = false; it._per = perBasis(it); it._perState = it.state; });
+        targets.forEach((it, i) => { Object.assign(it, r.items[i], { source: 'ai' }); it._food = null; it._builtin = false; it._per = perBasis(it); it._perState = it.state; it._perUnit = it.unit; });
         renderItems();
         toast(`已計算 ${targets.length} 項`);
       } catch (err) { showError(err); }
@@ -290,7 +355,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     try {
       const items = st.items.filter((it) => String(it.name || '').trim());
       const body = {
-        date: st.date, time: $('#m-time').value || '12:00', category: st.category, title: st.title || null,
+        date: $('#m-date').value || st.date, time: $('#m-time').value || '12:00', category: st.category, title: st.title || null,
         fullness: st.fullness, rating: st.rating ?? null, with_drink: Boolean(st.with_drink), with_alcohol: Boolean(st.with_alcohol),
         note: $('#m-note').value, totals_manual: false,
         items: items.map((it) => ({
@@ -305,7 +370,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
         const was = it._food ? Boolean(it._food.pinned) : false;
         if (Boolean(it.pin) !== was) await api.post('/foods/pin', { name: it.name.trim(), pinned: Boolean(it.pin) });
       }
-      toast('已保存');
+      toast(saved.date !== date ? `已保存到 ${Number(saved.date.slice(5, 7))}/${Number(saved.date.slice(8))}` : '已保存');
       close();
       if (onSaved) onSaved(saved);
     } catch (err) { showError(err); }

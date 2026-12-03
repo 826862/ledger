@@ -10,8 +10,22 @@ const DB = [
   ['乳清', 398, 398], ['燙青菜', 25, 25], ['香蕉', 89, 89], ['芭樂', 38, 38], ['燕麥', 380, 70],
 ].sort((a, b) => b[0].length - a[0].length);
 
-export function builtinKcal(name, state, grams) {
+// 以「1 顆／個／片／杯／碗／份」計算的常見食物（大卡）
+const PIECE = [
+  ['水煮蛋白', 17], ['蛋白', 17], ['茶葉蛋', 75], ['滷蛋', 80], ['荷包蛋', 95], ['水煮蛋', 72], ['雞蛋', 72], ['全蛋', 72],
+  ['小籠包', 56], ['湯包', 56], ['水餃', 50], ['煎餃', 65], ['餛飩', 35], ['肉包', 260], ['菜包', 200], ['饅頭', 280],
+  ['飯糰', 400], ['奇異果', 61], ['香蕉', 105], ['蘋果', 120], ['芭樂', 90], ['橘子', 45], ['吐司', 140],
+  ['雞塊', 50], ['白飯', 280], ['糙米飯', 260], ['紫米飯', 260], ['乳清', 130], ['豆漿', 130], ['拿鐵', 180], ['美式', 10],
+].sort((a, b) => b[0].length - a[0].length);
+const COUNT = ['顆', '個', '份', '片', '杯', '碗'];
+
+export function builtinKcal(name, state, grams, unit = 'g') {
   if (!name || !grams) return null;
+  if (COUNT.includes(unit)) {
+    const hit = PIECE.find(([k]) => name.includes(k));
+    return hit ? Math.round(hit[1] * grams) : null;
+  }
+  if (unit !== 'g') return null;
   const hit = DB.find(([k]) => name.includes(k));
   if (!hit) return null;
   const per = state === 'raw' ? hit[1] : hit[2];

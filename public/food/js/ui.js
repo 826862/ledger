@@ -220,3 +220,53 @@ export function zhDate(s) {
   const [y, m, d] = s.split('-').map(Number);
   return `${y}年 ${String(m).padStart(2, '0')}月 ${String(d).padStart(2, '0')}日 週${WEEKDAYS[parseDate(s).getDay()]}`;
 }
+
+// ---------- 照片拍攝時間 ----------
+// 讀 JPEG 的 EXIF（DateTimeOriginal），讀不到就看檔案修改時間（太新的不算，iPhone 有時給的是「現在」）
+export async function photoTakenAt(file) {
+  const fromExif = await readExifDate(file).catch(() => null);
+  if (fromExif) return { ...fromExif, from: 'exif' };
+  const lm = file.lastModified ? new Date(file.lastModified) : null;
+  if (lm && Date.now() - lm.getTime() > 10 * 60000 && Date.now() - lm.getTime() < 60 * 86400000) {
+    return { date: dateStr(lm), time: `${p2(lm.getHours())}:${p2(lm.getMinutes())}`, from: 'file' };
+  }
+  return null;
+}
+async function readExifDate(file) {
+  const buf = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+  if (buf.getUint16(0) !== 0xFFD8) return null;
+  let off = 2;
+  while (off + 4 < buf.byteLength) {
+    const marker = buf.getUint16(off);
+    const len = buf.getUint16(off + 2);
+    if (marker === 0xFFE1 && buf.getUint32(off + 4) === 0x45786966) return parseTiff(buf, off + 10);
+    if ((marker & 0xFF00) !== 0xFF00 || marker === 0xFFDA) return null;
+    off += 2 + len;
+  }
+  return null;
+}
+function parseTiff(v, t) {
+  const le = v.getUint16(t) === 0x4949;
+  const u16 = (o) => v.getUint16(t + o, le);
+  const u32 = (o) => v.getUint32(t + o, le);
+  const str = (o, n) => { let s = ''; for (let i = 0; i < n - 1; i++) s += String.fromCharCode(v.getUint8(t + o + i)); return s; };
+  const tags = (ifd) => {
+    const out = {}; const n = u16(ifd);
+    for (let i = 0; i < n; i++) {
+      const e = ifd + 2 + i * 12;
+      out[u16(e)] = { type: u16(e + 2), count: u32(e + 4), value: u32(e + 8) };
+    }
+    return out;
+  };
+  const ifd0 = tags(u32(4));
+  let raw = null;
+  if (ifd0[0x8769]) {
+    const exif = tags(ifd0[0x8769].value);
+    const e = exif[0x9003] || exif[0x9004];
+    if (e) raw = str(e.value, e.count);
+  }
+  if (!raw && ifd0[0x0132]) raw = str(ifd0[0x0132].value, ifd0[0x0132].count);
+  const m = raw && raw.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2})/);
+  if (!m || m[1] === '0000') return null;
+  return { date: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}` };
+}

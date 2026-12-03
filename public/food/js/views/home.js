@@ -8,6 +8,7 @@ import { openMealModal } from '../modals/meal.js';
 import { openWorkoutModal, typeLabel } from '../modals/workout.js';
 import { openWeight, openWater, openSleep, openSteps, openFast, openQuickMenu } from '../modals/small.js';
 import { openShare } from '../modals/share.js';
+import { openNutrition } from '../modals/nutrition.js';
 
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 const stLabel = (s) => (s === 'raw' ? '生' : s === 'cooked' ? '熟' : '');
@@ -104,6 +105,7 @@ export default {
             ${macro('蛋白質', d.totals.protein, g.protein, '#232946')}
             ${macro('碳水', d.totals.carb, g.carb, '#F59E0B')}
             ${macro('脂肪', d.totals.fat, g.fat, '#94A3B8')}
+            <button type="button" class="nu-link" data-act="nutri">營養分析 ${icon('chev-right', 12, 2.5)}</button>
           </div>
         </div>
       </section>`;
@@ -245,6 +247,7 @@ export default {
       weight: () => openWeight({ date: day, kg: d.weight ? d.weight.kg : null, onSaved: reload }),
       sleep: () => openSleep({ date: day, sleep: d.sleep, onSaved: reload }),
       steps: () => openSteps({ date: day, steps: a.steps, onSaved: reload }),
+      nutri: () => openNutrition(d, { goalKcal }),
       'fast-edit': () => openFast({ fast: shown, active: Boolean(fa), hours: s.fast_hours, onSaved: reload }),
     };
     el.addEventListener('click', onClick);
