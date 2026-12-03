@@ -1,67 +1,325 @@
+// 主畫面：週曆＋「飲食／身體 & 運動」切換、卡片勾選分享、＋快捷選單
 import { api } from '../api.js';
-import { esc, money, icon } from '../ui.js';
+import {
+  esc, fmt, icon, ring, toast, showError, todayStr, dateStr, addDays, parseDate, hm, clock, mdhm,
+  FULLNESS, SLEEP_QUALITY, KIND_ICON,
+} from '../ui.js';
+import { openMealModal } from '../modals/meal.js';
+import { openWorkoutModal, typeLabel } from '../modals/workout.js';
+import { openWeight, openWater, openSleep, openSteps, openFast, openQuickMenu } from '../modals/small.js';
+import { openShare } from '../modals/share.js';
+import { openNutrition } from '../modals/nutrition.js';
+
+const WD = ['日', '一', '二', '三', '四', '五', '六'];
+const stLabel = (s) => (s === 'raw' ? '生' : s === 'cooked' ? '熟' : '');
+
+function relDay(dateLike) {
+  const d = new Date(dateLike);
+  const ds = dateStr(d);
+  const t = todayStr();
+  const prefix = ds === t ? '今天' : ds === addDays(t, -1) ? '昨天' : `${d.getMonth() + 1}/${d.getDate()}`;
+  return `${prefix} ${clock(d)}`;
+}
 
 export default {
   async render(el, params, query, alive) {
-    const [d, accounts] = await Promise.all([api.get('/dashboard'), api.accounts()]);
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(query.d || '') ? query.d : todayStr();
+    const tab = query.tab === 'body' ? 'body' : 'food';
+    const dow = parseDate(day).getDay();
+    const weekStart = addDays(day, -((dow + 6) % 7)); // 週一開始
+    const [d, week] = await Promise.all([
+      api.get(`/day/${day}`),
+      api.get(`/days?from=${weekStart}&to=${addDays(weekStart, 6)}`),
+    ]);
     if (!alive()) return;
-    const [y, m] = d.today.split('-');
-    const cats = d.month_categories;
-    const top = cats.slice(0, 3);
+    el.classList.add('home');
+    const s = d.settings;
+    const share = { ...d.share };
+    const defaults = { weight: s.share_sections.weight !== false, water: s.share_sections.water !== false, fast: s.share_sections.fast !== false, sleep: Boolean(s.share_sections.sleep), steps: s.share_sections.steps !== false };
+    const on = (k) => (k in share ? Boolean(share[k]) : (k in defaults ? defaults[k] : true));
+    const ck = (k, label) => `<span class="ck-wrap"><input type="checkbox" class="ck" data-share="${esc(k)}" ${on(k) ? 'checked' : ''} aria-label="分享：${esc(label)}"></span>`;
+    const href = (dd, tb = tab) => `#/?d=${dd}${tb === 'body' ? '&tab=body' : ''}`;
+    const [yy, mm] = day.split('-').map(Number);
 
-    const cards = accounts.filter((a) => a.kind === 'credit_card');
-    const loans = accounts.filter((a) => a.kind === 'loan');
-    const cardHref = d.next_due ? `#/statements/${d.next_due.id}` : cards.length === 1 ? `#/accounts/${cards[0].id}/bill` : '#/accounts';
-    const loanHref = loans.length === 1 ? `#/accounts/${loans[0].id}/loan-pay` : '#/accounts';
+    // ---------- 頁首 ----------
+    const head = `
+      <header class="home-head">
+        <div class="head-row">
+          <div class="grp"><a class="round-btn" href="${href(addDays(day, -7))}" aria-label="上一週">${icon('chev-left', 16, 2.5)}</a></div>
+          <a class="month-label" href="#/calendar?m=${day.slice(0, 7)}" aria-label="打開月曆">${yy}年 ${String(mm).padStart(2, '0')}月 ${icon('calendar', 14)}</a>
+          <div class="grp">
+            ${day !== todayStr() ? `<a class="today-chip" href="${href(todayStr())}" style="display:inline-flex;align-items:center">今天</a>` : ''}
+            <a class="round-btn" href="${href(addDays(day, 7))}" aria-label="下一週">${icon('chev-right', 16, 2.5)}</a>
+            <a class="round-btn" href="#/settings" aria-label="設定">${icon('sliders', 18)}</a>
+          </div>
+        </div>
+        <nav class="week2" aria-label="這一週">
+          ${week.map((w, i) => `<a href="${href(w.date)}" class="${w.date === day ? 'on' : ''} ${w.date === todayStr() ? 'today' : ''}" ${w.date === day ? 'aria-current="date"' : ''}>
+            <span>週${WD[(i + 1) % 7]}</span><b>${Number(w.date.slice(8))}</b><i class="${w.meals ? 'dot' : ''}"></i></a>`).join('')}
+        </nav>
+        <nav class="tabs2" aria-label="切換">
+          <a href="${href(day, 'food')}" class="${tab === 'food' ? 'on' : ''}" ${tab === 'food' ? 'aria-current="page"' : ''}>飲食</a>
+          <a href="${href(day, 'body')}" class="${tab === 'body' ? 'on' : ''}" ${tab === 'body' ? 'aria-current="page"' : ''}>身體 &amp; 運動</a>
+        </nav>
+      </header>`;
+
+    // ---------- 體重、飲水 ----------
+    const wDiff = d.weight && d.prev_weight ? d.weight.kg - d.prev_weight.kg : null;
+    const waterPct = Math.min(100, (d.water.ml / s.water_goal) * 100);
+    const metrics = `
+      <div class="grid2">
+        <section class="mcard" aria-label="晨起體重">
+          <div class="mhead"><span class="mlabel">${icon('scale', 14)} 晨起體重</span>${ck('weight', '體重')}</div>
+          <div class="mhead" style="align-items:flex-end">
+            <span class="big-num">${d.weight ? fmt(d.weight.kg, 1) : '–'} <small>kg</small></span>
+            <button type="button" class="mini-btn" data-act="weight">${d.weight ? '修改' : '記錄'}</button>
+          </div>
+          <span class="meta-xs">${wDiff === null ? (d.weight ? '' : '還沒記錄') : `比上次 ${wDiff > 0 ? '+' : wDiff < 0 ? '−' : '±'}${fmt(Math.abs(wDiff), 1)} kg`}</span>
+        </section>
+        <section class="mcard" aria-label="飲水進度">
+          <div class="mhead"><button type="button" class="mlabel" data-act="water">${icon('drop', 14)} 飲水進度 ${icon('pen', 11)}</button>${ck('water', '飲水')}</div>
+          <span class="mid-num">${fmt(d.water.ml / 1000, 2)} <small>/ ${fmt(s.water_goal / 1000, 1)} L</small></span>
+          <div class="mini-row"><button type="button" class="mini-btn" data-water="-250">−250ml</button><button type="button" class="mini-btn sky" data-water="250">+250ml</button></div>
+          <div class="bar-track"><div style="width:${waterPct.toFixed(1)}%;background:var(--sky)"></div></div>
+        </section>
+      </div>`;
+
+    // ---------- 熱量目標 ----------
+    const g = d.goals;
+    const goalKcal = g.kcal + (s.add_exercise_kcal ? d.workout_kcal : 0);
+    const eaten = d.totals.kcal || 0;
+    const left = goalKcal - eaten;
+    const macro = (label, v, goal, color) => `<div style="display:flex;flex-direction:column;gap:3px">
+      <div class="row-between" style="font-size:11px;font-weight:700"><span style="color:var(--ink-2)">${label}</span><span class="muted">${fmt(v)} / ${fmt(goal)} g</span></div>
+      <div class="bar-track"><div style="width:${goal ? Math.min(100, ((v || 0) / goal) * 100).toFixed(1) : 0}%;background:${color}"></div></div></div>`;
+    const goalCard = `
+      <section class="mcard pad16" aria-label="今日熱量目標">
+        <div class="mhead"><span class="mlabel strong">${icon('utensils', 14)} 今日熱量</span>
+          <button type="button" class="daytype ${d.training ? 'train' : 'rest'}" id="daytype" aria-label="切換訓練日或休息日">
+            ${d.training ? '訓練日' : '休息日'}${d.training_auto ? '・自動' : ''} ${icon('refresh', 11, 2.5)}</button></div>
+        <div class="goal-row">
+          <div class="ring-wrap">${ring(96, 9, goalKcal ? eaten / goalKcal : 0, eaten > goalKcal ? '#E11D48' : '#232946', '#EEF0F6', `已攝取 ${fmt(eaten)} 大卡，目標 ${fmt(goalKcal)} 大卡`)}
+            <div class="ring-center"><b style="font-size:18px">${fmt(eaten)}</b><span>/ ${fmt(goalKcal)}</span></div></div>
+          <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:7px">
+            <div style="font-size:12px;color:var(--muted);font-weight:600">${left >= 0 ? `還可以吃 <b style="font-size:16px">${fmt(left)}</b> kcal` : `超過 <b style="font-size:16px;color:var(--danger)">${fmt(-left)}</b> kcal`}</div>
+            ${macro('蛋白質', d.totals.protein, g.protein, '#232946')}
+            ${macro('碳水', d.totals.carb, g.carb, '#F59E0B')}
+            ${macro('脂肪', d.totals.fat, g.fat, '#94A3B8')}
+            <button type="button" class="nu-link" data-act="nutri">營養分析 ${icon('chev-right', 12, 2.5)}</button>
+          </div>
+        </div>
+      </section>`;
+
+    // ---------- 斷食 ----------
+    const fa = d.fast.active;
+    const fd = d.fast.done;
+    const shown = fa || fd;
+    let fastInner;
+    if (shown) {
+      const end = fa ? new Date() : new Date(fd.end_at);
+      const mins = (end - new Date(shown.start_at)) / 60000;
+      const pct = mins / (shown.target_hours * 60);
+      fastInner = `
+        <div class="goal-row">
+          <div class="ring-wrap">${ring(92, 8, pct, '#232946', '#EEF0F6', `斷食 ${hm(mins)}`)}
+            <div class="ring-center"><b style="font-size:12px;line-height:1.2">${hm(mins).replace(' 小時 ', '小時 ')}</b><span>/ ${shown.target_hours} 小時</span></div></div>
+          <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
+            <div style="display:flex;align-items:center;gap:6px"><b style="font-size:14px">斷食計時</b>
+              <span class="fast-badge ${fa ? 'on' : ''}">${fa ? '進行中' : pct >= 1 ? '已達標' : '已結束'}</span></div>
+            <span class="meta-xs" style="font-size:12px">${fa ? `${relDay(fa.start_at)} 開始斷食` : `${mdhm(fd.start_at)} → ${mdhm(fd.end_at)}`}</span>
+            <div class="mini-row" style="max-width:220px">
+              ${fa ? '<button type="button" class="mini-btn" data-fadj="-30">−30分</button><button type="button" class="mini-btn" data-fadj="30">+30分</button>' : ''}
+              <button type="button" class="mini-btn" data-act="fast-edit">編輯</button></div>
+          </div>
+        </div>`;
+    } else {
+      fastInner = `<div class="row-between"><span class="meta-xs" style="font-size:12px">這天沒有斷食紀錄</span><button type="button" class="mini-btn" data-act="fast-edit">補記</button></div>`;
+    }
+    const fastCard = `
+      <section class="mcard pad16" aria-label="斷食">
+        <div class="mhead"><span class="mlabel strong">${icon('timer', 14)} ${fa ? `斷食中（${fa.target_hours}:${24 - fa.target_hours}）` : `斷食（${s.fast_hours}:${24 - s.fast_hours}）`}</span>
+          <span style="display:inline-flex;align-items:center;gap:8px"><button type="button" class="mini-btn" id="fast-toggle" style="border-radius:999px">${fa ? '結束斷食' : '開始斷食'}</button>${shown ? ck('fast', '斷食') : ''}</span></div>
+        ${fastInner}
+      </section>`;
+
+    // ---------- 餐點 ----------
+    const mealCard = (m) => `
+      <article class="mcard">
+        <div class="meal2">
+          ${m.photos.length ? `<img class="meal2-thumb" src="/api/food/photos/${m.photos[0]}" alt="${esc(m.category)}" data-meal="${m.id}" loading="lazy">`
+            : `<button type="button" class="meal2-ph" data-meal="${m.id}">${icon('utensils', 18)}<span>${esc(m.category)}</span></button>`}
+          <div class="meal2-body">
+            <div class="meal2-top">
+              <button type="button" class="meal2-open" data-meal="${m.id}">
+                <span class="meal2-title"><b>${esc(m.category)}</b>${m.kcal !== null ? `<span class="kcal-mint">${fmt(m.kcal)} kcal</span>` : ''}</span>
+                <span class="meta-xs">${esc(m.time)}${m.fullness ? ` ・ ${FULLNESS[m.fullness - 1]}` : ''}${m.photos.length > 1 ? ` ・ ${m.photos.length} 張照片` : ''}</span>
+              </button>
+              <span style="display:inline-flex;align-items:center;gap:2px">
+                <button type="button" class="icon-ghost" data-delmeal="${m.id}" aria-label="刪除${esc(m.category)}">${icon('trash', 15)}</button>
+                ${ck(`meal:${m.id}`, `${m.category} ${m.time}`)}</span>
+            </div>
+            ${m.items.length ? `<button type="button" class="chips2 meal2-open" data-meal="${m.id}">${m.items.map((it) => `<span class="chip2">${esc(it.name)}${it.amount ? ` <span>(${stLabel(it.state)}${fmt(it.amount, 1)}${esc(it.unit)})</span>` : ''}</span>`).join('')}</button>` : ''}
+            ${m.note ? `<span class="meta-xs">備註：${esc(m.note)}</span>` : ''}
+          </div>
+        </div>
+      </article>`;
+    const foodTab = `
+      ${goalCard}
+      ${fastCard}
+      <div class="sec-head"><div style="display:flex;align-items:center;gap:8px"><h2>${day === todayStr() ? '今日' : ''}飲食紀錄</h2><span class="count-pill">${d.meals.length} 餐</span></div>
+        <span class="total-kcal">當日總熱量：<b>${fmt(eaten)}</b> kcal</span></div>
+      ${d.meals.length ? `<div class="stack-s" style="gap:12px">${d.meals.map(mealCard).join('')}</div>` : `
+        <div class="empty2"><span class="e-ic">${icon('utensils', 20)}</span><b>尚無飲食紀錄</b><span class="meta-xs" style="font-size:12px">點右下角「＋」新增這天的餐點</span></div>`}`;
+
+    // ---------- 身體 & 運動 ----------
+    const sl = d.sleep;
+    const sleepCard = `
+      <section class="mcard pad16" aria-label="睡眠">
+        <div class="mhead"><span class="mlabel strong">${icon('moon', 14)} 昨晚睡眠紀錄</span>
+          <span style="display:inline-flex;align-items:center;gap:8px"><button type="button" class="txt-link navy" data-act="sleep">${sl ? '編輯睡眠' : '記錄睡眠'}</button>${sl && sl.minutes ? ck('sleep', '睡眠') : ''}</span></div>
+        ${sl && sl.minutes ? `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="big-num">${hm(sl.minutes).replace(' 小時 ', '小時 ')}${'鐘'}</span>
+          ${sl.bed ? `<span class="meta-xs" style="font-size:12px">(${esc(sl.bed)} → ${esc(sl.wake)})</span>` : ''}
+          ${sl.quality ? `<span class="wk-tag">${SLEEP_QUALITY[sl.quality - 1]}</span>` : ''}
+          ${sl.source === 'apple_health' ? '<span class="wk-tag watch">Apple 健康</span>' : ''}</div>`
+          : '<span class="meta-xs" style="font-size:12px">還沒記錄，可以直接用健康 App 的截圖讀取</span>'}
+      </section>`;
+    const a = d.activity || {};
+    const activityCard = `
+      <section class="mcard" aria-label="今日活動">
+        <div class="mhead"><span class="mlabel">${icon('walk', 14)} 活動</span>
+          <span style="display:inline-flex;align-items:center;gap:8px"><a class="txt-link navy" href="#/sources">資料來源</a>${a.steps ? ck('steps', '步數') : ''}</span></div>
+        <div class="grid3">
+          <button type="button" class="stat" data-act="steps"><span>步數</span><b>${a.steps ? fmt(a.steps) : '–'}</b></button>
+          <div class="stat"><span>活動消耗</span><b>${a.active_kcal ? fmt(a.active_kcal) : '–'}<small> kcal</small></b></div>
+          <div class="stat"><span>運動時間</span><b>${a.exercise_min ? fmt(a.exercise_min) : '–'}<small> 分</small></b></div>
+        </div>
+      </section>`;
+    const wkDetail = (w) => w.note || (w.strong_id ? `${w.exercises} 個動作 · ${w.sets} 組 · 總量 ${fmt(w.volume)} kg` : '');
+    const workoutCard = (w) => `
+      <article class="mcard pad16">
+        <div class="mhead" style="align-items:flex-start">
+          <a href="#/workout/${w.id}" style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;color:inherit">
+            <span class="wk-ic">${icon(KIND_ICON[w.kind] || 'pulse', 18)}</span>
+            <span style="display:flex;flex-direction:column;gap:3px;min-width:0">
+              <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><b style="font-size:14px;font-weight:800">${esc(w.strong_name || w.name)}</b>
+                <span class="wk-tag">${esc(typeLabel(w.kind))}${w.minutes ? `・${w.minutes}分` : ''}</span></span>
+              <span class="meta-xs">${esc(w.time)}${w.kcal !== null ? ` ・ ${fmt(w.kcal)} kcal` : ''}${w.avg_hr ? ` ・ 心率 ${w.avg_hr}` : ''}
+                ${w.source === 'apple_health' ? ' ・ Watch' : ''}${w.strong_id ? ' ・ Strong' : ''}</span>
+            </span></a>
+          <span style="display:inline-flex;align-items:center;gap:2px">
+            <button type="button" class="icon-ghost" data-delwk="${w.id}" data-src="${w.source}" aria-label="刪除${esc(w.name)}">${icon('trash', 15)}</button>
+            ${ck(`workout:${w.id}`, w.name)}</span>
+        </div>
+        ${wkDetail(w) ? `<div class="wk-details" style="margin-top:10px">${esc(wkDetail(w))}</div>` : ''}
+      </article>`;
+    const bodyTab = `
+      ${sleepCard}
+      ${activityCard}
+      <div class="sec-head"><div style="display:flex;align-items:center;gap:8px"><h2>訓練與重訓課表</h2><span class="count-pill">${d.workouts.length} 項</span></div>
+        <button type="button" class="mini-btn navy" data-act="workout" style="height:32px;border-radius:12px">${icon('plus', 13, 2.5)} 新增訓練</button></div>
+      ${d.workouts.length ? `<div class="stack-s" style="gap:12px">${d.workouts.map(workoutCard).join('')}</div>` : `
+        <div class="empty2"><span class="e-ic" style="background:var(--orange-soft);color:var(--orange)">${icon('dumbbell', 20)}</span><b>尚無運動紀錄</b>
+          <span class="meta-xs" style="font-size:12px">按「新增訓練」，可以用 Apple Watch 截圖或自由輸入課表</span></div>`}`;
 
     el.innerHTML = `
-      <div class="page-head">
-        <div class="stack" style="gap:2px">
-          <span class="muted small">${y} 年 ${Number(m)} 月</span>
-          <h1>總覽</h1>
+      ${head}
+      <div class="home-main">
+        ${metrics}
+        ${tab === 'food' ? foodTab : bodyTab}
+        <div class="share-bar">
+          <button type="button" class="share-main" id="share-btn">${icon('share', 16)} 分享給教練（產生勾選項目圖卡）</button>
+          <p class="center-note">先勾選卡片右上角的方框，圖卡只顯示照片、食物克數和全天總熱量</p>
         </div>
       </div>
+      <button type="button" class="fab" id="fab" aria-label="新增">${icon('plus', 24, 2.5)}</button>`;
 
-      ${d.pending_review ? `<a class="banner" href="#/review"><span>${d.pending_review} 筆自動扣款待核對</span><span>前往 ›</span></a>` : ''}
+    // ---------- 互動 ----------
+    const y0 = window.scrollY;
+    const reload = async () => {
+      const y = window.scrollY;
+      await this.render(el, params, query, alive);
+      window.scrollTo(0, y);
+    };
+    const actions = {
+      meal: () => openMealModal({ date: day, onSaved: reload }),
+      workout: () => openWorkoutModal({ date: day, onSaved: reload }),
+      water: () => openWater({ date: day, ml: d.water.ml, onSaved: reload }),
+      weight: () => openWeight({ date: day, kg: d.weight ? d.weight.kg : null, onSaved: reload }),
+      sleep: () => openSleep({ date: day, sleep: d.sleep, onSaved: reload }),
+      steps: () => openSteps({ date: day, steps: a.steps, onSaved: reload }),
+      nutri: () => openNutrition(d, { goalKcal }),
+      'fast-edit': () => openFast({ fast: shown, active: Boolean(fa), hours: s.fast_hours, onSaved: reload }),
+    };
+    el.addEventListener('click', onClick);
+    el.addEventListener('change', onChange);
+    // render 會重新呼叫，舊的 listener 要拿掉
+    const cleanup = () => { el.removeEventListener('click', onClick); el.removeEventListener('change', onChange); window.removeEventListener('hashchange', cleanup); };
+    window.addEventListener('hashchange', cleanup);
+    const prevCleanup = el._cleanup; if (prevCleanup) prevCleanup();
+    el._cleanup = cleanup;
 
-      ${cards.filter((c) => c.due_statement).map((c) => `<a class="banner" href="#/statements/${c.due_statement.id}"><span>${esc(c.name)} 上期帳單還沒繳 NT$ ${money(c.due_statement.statement_amount ?? c.due_statement.recorded_amount)}</span><span>前往 ›</span></a>`).join('')}
-
-      <nav class="quick" aria-label="快速動作">
-        <a href="#/add?type=transfer&preset=withdraw"><span class="icon-box">${icon('down2')}</span>提領現金</a>
-        <a href="#/add?type=transfer&preset=deposit"><span class="icon-box">${icon('up2')}</span>存入現金</a>
-        <a href="${cardHref}"><span class="icon-box card">${icon('card')}</span>繳卡費</a>
-        <a href="${loanHref}"><span class="icon-box loan">${icon('loan')}</span>繳學貸</a>
-      </nav>
-
-      ${d.budget_total !== null || d.advances_total ? `<div class="grid-2">
-        ${d.budget_total !== null ? `<a class="panel stack" href="#/budget" style="color:inherit;gap:4px;padding:14px">
-          <span class="muted small">本月預算剩餘</span>
-          <span class="num" style="font-size:20px;font-weight:700;color:${d.budget_total - d.budget_spent < 0 ? '#B42318' : 'var(--ink)'}">${d.budget_total - d.budget_spent < 0 ? '−' : ''}${money(Math.abs(d.budget_total - d.budget_spent))}</span>
-          <span class="muted small">預算 ${money(d.budget_total)}</span>
-        </a>` : '<a class="panel stack" href="#/budget" style="color:inherit;gap:4px;padding:14px"><span class="muted small">預算</span><span class="blue" style="font-weight:500">設定每月預算 ›</span></a>'}
-        ${d.advances_total ? `<a class="panel stack" href="#/advances" style="color:inherit;gap:4px;padding:14px">
-          <span class="muted small">代墊待收回</span>
-          <span class="num" style="font-size:20px;font-weight:700;color:#6B21A8">${money(d.advances_total)}</span>
-          <span class="muted small">${d.advances_people} 位</span>
-        </a>` : ''}
-      </div>` : ''}
-
-      <a class="panel stack" href="#/report" style="color:inherit;gap:12px">
-        <div class="spread">
-          <span class="muted" style="font-size:14px">本月支出</span>
-          <span class="blue" style="font-size:13px;font-weight:500">看分類報表 ›</span>
-        </div>
-        <span class="big-number">NT$ ${money(d.month_expense)}</span>
-        ${cats.length ? `
-          <div class="stack-bar" aria-hidden="true">
-            ${cats.map((c) => `<div style="flex:${c.amount};background:${esc(c.category_color)}"></div>`).join('')}
-          </div>
-          <div class="legend">
-            ${top.map((c) => `<span><i class="dot" style="background:${esc(c.category_color)};width:8px;height:8px"></i>${esc(c.category_name)} ${Math.round(c.share_pct)}%</span>`).join('')}
-          </div>` : '<span class="muted small">這個月還沒有支出</span>'}
-      </a>
-
-      <span class="muted small" style="text-align:center">存款、信用卡餘額在「帳戶」；每筆交易在「明細」</span>
-`;
+    async function onClick(e) {
+      const t = e.target;
+      const act = t.closest('[data-act]');
+      if (act) { actions[act.dataset.act](); return; }
+      if (t.closest('#fab')) { openQuickMenu({ date: day, actions }); return; }
+      if (t.closest('#share-btn')) { openShare(d, on); return; }
+      const mealBtn = t.closest('[data-meal]');
+      if (mealBtn) { const m = d.meals.find((x) => x.id === Number(mealBtn.dataset.meal)); openMealModal({ date: day, meal: m, onSaved: reload }); return; }
+      const w = t.closest('[data-water]');
+      if (w) {
+        const delta = Number(w.dataset.water);
+        try {
+          if (delta > 0) await api.post('/water', day === todayStr() ? { ml: delta } : { ml: delta, date: day, time: '12:00' });
+          else await api.put(`/water/day/${day}`, { ml: Math.max(0, d.water.ml + delta) });
+          reload();
+        } catch (err) { showError(err); }
+        return;
+      }
+      const dm = t.closest('[data-delmeal]');
+      if (dm) {
+        if (!confirm('確定要刪除這一餐嗎？')) return;
+        try { await api.del(`/meals/${dm.dataset.delmeal}`); toast('已刪除'); reload(); } catch (err) { showError(err); }
+        return;
+      }
+      const dw = t.closest('[data-delwk]');
+      if (dw) {
+        if (!confirm(dw.dataset.src === 'apple_health' ? '要隱藏這筆 Apple 健康的運動嗎？' : '確定要刪除這筆運動嗎？')) return;
+        try { await api.del(`/workouts/${dw.dataset.delwk}`); toast('已刪除'); reload(); } catch (err) { showError(err); }
+        return;
+      }
+      if (t.closest('#daytype')) {
+        // 自動 → 手動切成相反 → 回到自動
+        const next = d.training_auto ? !d.training : null;
+        try { await api.put(`/day/${day}/meta`, { training: next }); toast(next === null ? '改回依運動自動判斷' : next ? '設為訓練日' : '設為休息日'); reload(); } catch (err) { showError(err); }
+        return;
+      }
+      const fadj = t.closest('[data-fadj]');
+      if (fadj && fa) {
+        const ns = new Date(new Date(fa.start_at).getTime() - Number(fadj.dataset.fadj) * 60000);
+        if (ns > new Date()) { toast('開始時間不能晚於現在', { error: true }); return; }
+        try { await api.put(`/fasts/${fa.id}`, { start_at: ns.toISOString(), end_at: null }); reload(); } catch (err) { showError(err); }
+        return;
+      }
+      if (t.closest('#fast-toggle')) {
+        try {
+          if (fa) {
+            const mins = (Date.now() - new Date(fa.start_at)) / 60000;
+            if (mins < 60 && confirm('這次斷食不到 1 小時，要直接刪除這筆紀錄嗎？\n（按「取消」會照常結束並保留）')) await api.del(`/fasts/${fa.id}`);
+            else await api.post(`/fasts/${fa.id}/stop`, {});
+            toast('斷食結束');
+          } else { await api.post('/fasts/start', { target_hours: s.fast_hours }); toast('開始斷食'); }
+          reload();
+        } catch (err) { showError(err); }
+      }
+    }
+    async function onChange(e) {
+      const c = e.target.closest('[data-share]');
+      if (!c) return;
+      share[c.dataset.share] = c.checked;
+      try { await api.put(`/day/${day}/meta`, { share: { [c.dataset.share]: c.checked } }); } catch (err) { showError(err); c.checked = !c.checked; }
+    }
+    if (query.add && actions[query.add]) actions[query.add]();
+    void y0;
   },
 };
