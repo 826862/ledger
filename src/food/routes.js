@@ -68,6 +68,14 @@ async function learnFood(c, it, bumpUse) {
   const per = (v) => (v === null || !it.amount ? null : Math.round((v * basis * 100) / it.amount) / 100);
   const prefix = it.state === 'cooked' ? 'cooked' : 'raw';
   const hasNutrition = it.kcal !== null && it.amount > 0;
+  // 換了單位（例如原本記 g，這次記「顆」），舊的營養是另一種基準，清掉以免算錯
+  await c.query(
+    `UPDATE foods SET raw_kcal = NULL, raw_protein = NULL, raw_carb = NULL, raw_fat = NULL,
+       cooked_kcal = NULL, cooked_protein = NULL, cooked_carb = NULL, cooked_fat = NULL,
+       has_state = $3, last_state = NULL
+     WHERE name = $1 AND unit <> $2`,
+    [it.name, it.unit, it.state !== null]
+  );
   const { rows } = await c.query(
     `INSERT INTO foods (name, unit, has_state, ${prefix}_kcal, ${prefix}_protein, ${prefix}_carb, ${prefix}_fat,
                         last_amount, last_state, use_count, last_used_at)

@@ -21,7 +21,7 @@ const SEED_FOODS = [
   ['水煮全蛋', 'cooked', 145, 50], ['板豆腐', 'cooked', 88, 100], ['豆乾', 'cooked', 190, 80],
   ['生豆包', 'cooked', 215, 65], ['鮭魚', 'cooked', 210, 100], ['毛豆粒', 'cooked', 125, 50],
   ['小黃瓜', 'raw', 15, 120], ['櫛瓜', 'cooked', 20, 100], ['白蘿蔔', 'cooked', 20, 100],
-  ['燙青菜', 'cooked', 25, 85], ['海帶條', 'cooked', 22, 50], ['小籠包', 'cooked', 225, 125],
+  ['燙青菜', 'cooked', 25, 85], ['海帶條', 'cooked', 22, 50],
   ['黃金奇異果', 'raw', 61, 100], ['乳清蛋白', 'raw', 398, 35],
 ];
 async function seedFoods(c) {
@@ -37,6 +37,22 @@ async function seedFoods(c) {
   }
   await c.query(`INSERT INTO food_settings (key, value) VALUES ('seeded_foods', 'true'::jsonb) ON CONFLICT DO NOTHING`);
 }
+// 以「顆／個」記的常見食物（v5 新增；已經有同名的不會覆蓋）
+const SEED_PIECES = [
+  ['水煮蛋', '顆', 72, 1], ['茶葉蛋', '顆', 75, 1], ['小籠包', '個', 56, 4], ['水餃', '個', 50, 10], ['香蕉', '根', 105, 1],
+];
+async function seedPieces(c) {
+  const done = await c.query(`SELECT 1 FROM food_settings WHERE key = 'seeded_pieces'`);
+  if (done.rows.length) return;
+  for (const [name, unit, kcal, amount] of SEED_PIECES) {
+    await c.query(
+      `INSERT INTO foods (name, unit, has_state, raw_kcal, last_amount, pinned) VALUES ($1, $2, FALSE, $3, $4, TRUE)
+       ON CONFLICT (name) DO NOTHING`,
+      [name, unit === '根' ? '個' : unit, kcal, amount]
+    );
+  }
+  await c.query(`INSERT INTO food_settings (key, value) VALUES ('seeded_pieces', 'true'::jsonb) ON CONFLICT DO NOTHING`);
+}
 
 // 日期分組用台北時間：在資料庫層級設定 timezone（Neon 的連線池不會保留每條連線的 SET）
 // 第一次查詢前檢查一次，不對就 ALTER DATABASE，之後新開的連線都會套用
@@ -49,6 +65,7 @@ function ensureTimezone(url) {
         // 每次啟動都跑一次 schema（全部是 IF NOT EXISTS，不會清資料），新版加的表會自動建好
         await c.query(fs.readFileSync(path.join(__dirname, '..', '..', 'db', 'food_schema.sql'), 'utf8'));
         await seedFoods(c);
+        await seedPieces(c);
         const { rows } = await c.query('SHOW timezone');
         if (rows[0].TimeZone !== TZ) {
           await c.query(`ALTER DATABASE "${(await c.query('SELECT current_database() AS d')).rows[0].d.replace(/"/g, '""')}" SET timezone TO '${TZ}'`);
