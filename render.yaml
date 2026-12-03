@@ -13,5 +13,12 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
+      # 飲食日記（/food/）：獨立的 Neon project
+      - key: FOOD_DATABASE_URL
+        sync: false
+      - key: FOOD_SYNC_TOKEN
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
       - key: NODE_VERSION
         value: "22"

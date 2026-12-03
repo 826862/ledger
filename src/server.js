@@ -11,10 +11,13 @@ const planning = require('./routes/planning');
 const nail = require('./routes/nail');
 const exporter = require('./routes/export');
 const importer = require('./routes/importer');
+const food = require('./food');
 
 const app = express();
 app.set('trust proxy', 1);
 app.use('/api/import', express.json({ limit: '10mb' }));
+// 飲食紀錄：Apple 健康同步的資料量比較大
+app.use('/api/food/health', express.json({ limit: '25mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/healthz', (req, res) => res.send('ok'));
@@ -42,8 +45,12 @@ app.post('/api/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// 飲食紀錄的 Apple 健康同步用自己的金鑰驗證（Health Auto Export 沒有登入 cookie），要放在 requireAuth 前面
+app.use('/api/food/health', food.healthRouter);
+
 app.use('/api', requireAuth);
 app.get('/api/session', (req, res) => res.json({ ok: true }));
+app.use('/api/food', food.router);
 app.use('/api/accounts', accounts);
 app.use('/api/categories', categories);
 app.use('/api/transactions', transactions);
@@ -64,6 +71,11 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
     else res.setHeader('Cache-Control', 'public, max-age=86400');
   },
 }));
+// 飲食紀錄的前端：/food/ 底下的網址都回 food/index.html
+app.get(['/food', '/food/*'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(__dirname, '..', 'public', 'food', 'index.html'));
+});
 app.get('*', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));

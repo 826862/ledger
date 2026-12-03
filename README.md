@@ -204,6 +204,54 @@ Render 免費方案閒置約 15 分鐘會休眠，之後第一次打開要等幾
 
 分期建立後如果要修改，請到帳單頁的分期列表刪除後重建。
 
+## 飲食日記（/food/）
+
+和記帳本放在同一個 Render 服務、共用登入密碼，網址是 `https://<你的網址>/food/`。資料放在**另一個 Neon project**，和記帳的資料完全分開；沒有設定 `FOOD_DATABASE_URL` 時，只有飲食日記不能用，記帳本照常運作。
+
+功能：
+
+- **今日**：全天熱量環（目標可加回運動消耗）、蛋白質／碳水／脂肪、飲水、體重、斷食狀態、每一餐的卡片
+- **新增餐點**：照片（手機先壓縮再上傳）、分類（含零食／飲料細項）、飽足感、評分、時間 ±10 分、搭配飲料／酒
+- **吃了什麼**：一項一項輸入食物、份量、單位、生重／熟重；打第一個字就從「常吃清單」模糊搜尋
+- **常吃清單**：儲存餐點時自動學習每個食物每 100 g（或每 1 個）的營養，下次選它就直接算，不用再問 AI
+- **AI 計算**：用 Gemini 依名稱、份量、生熟估算還沒有熱量的項目，數字都可以手動改
+- **身體**：斷食（14:10、16:8、18:6、20:4）、飲水、體重趨勢、運動、睡眠
+- **運動**：Apple 健康（Watch）自動同步；Strong 的 CSV 匯入後，和時間重疊的 Watch 訓練合併成一筆，顯示每組重量次數、訓練量、PR
+- **分享**：勾選大項目（斷食、飲食、飲水、身體、睡眠、運動、步數），版型可選合併長圖／正方形／一張一張，輸出 1080px 寬的 PNG；長圖高度跟著內容延伸，文字不會被切掉，只顯示全天總熱量
+- **月曆**、**設定**（目標）、**匯出全部資料**（JSON）
+
+### 設定步驟
+
+1. 在 Neon 建立一個**新的 Project**（例如叫 `food`，Region 選 Singapore），複製連線字串。
+2. 到這個新 project 的 **SQL Editor** 貼上 `db/food_schema.sql` 全部內容執行（重複執行不會出錯，也不會清掉資料）。
+   也可以在本機設定 `FOOD_DATABASE_URL` 後執行 `npm run food:db:init`。
+3. Render 服務的 **Environment** 加上：
+   - `FOOD_DATABASE_URL`：剛剛的 Neon 連線字串
+   - `FOOD_SYNC_TOKEN`：一串長的隨機字（Apple 健康同步用的金鑰）
+   - `GEMINI_API_KEY`：在 [Google AI Studio](https://aistudio.google.com/apikey) 申請的 API Key（不設定也能用，只是不能按「AI 計算」）
+   - `GEMINI_MODEL`（選填）：預設 `gemini-2.5-flash`
+4. 重新部署後打開 `/food/`，用記帳本的密碼登入。iPhone 用 Safari 打開 `/food/` → 分享 → **加入主畫面**，就會是獨立的「飲食日記」圖示。
+
+### Apple 健康同步（Health Auto Export）
+
+網頁不能直接讀 Apple 健康，所以用 iPhone App「Health Auto Export」定時把資料推過來：
+
+1. App 裡新增 Automation，類型選 **REST API**。
+2. URL：`https://<你的網址>/api/food/health/sync`；Headers 加一列 `Authorization` = `Bearer <FOOD_SYNC_TOKEN>`。
+3. Data Type 選 **Health Metrics** 和 **Workouts**；指標勾 Step Count、Active Energy、Apple Exercise Time、Sleep Analysis、Weight & Body Mass。
+4. Export Format 選 JSON，Aggregate Data 打開、Aggregation 選 Days，Date Range 選 Since Last Sync 或 Today，Sync Cadence 每小時。
+5. 按 Manual Export 試一次，再到飲食日記的「身體 → 運動資料來源」看「上次同步」。
+
+Render 免費方案會休眠，同步剛好碰到休眠時可能逾時；每天都會用的話建議改用付費的 Starter 方案。
+
+### Strong 匯入
+
+Strong › 設定 › 匯出資料，把 CSV 存到「檔案」，再到「運動資料來源」選擇檔案上傳。同一次訓練重複匯入只會更新，不會多一份。Strong 的重量單位如果是磅，先在同一頁切到 lb。
+
+### 照片
+
+照片在手機上先縮到長邊 1280px 的 JPEG（大約 100～250 KB）再存進資料庫。Neon 免費方案每個 project 有 1 GB，大約可以放幾千張；之後如果要搬到 Cloudflare R2 等外部空間，只需要改 `meal_photos` 的存取方式。
+
 ## 專案結構
 
 ```
@@ -217,6 +265,10 @@ src/lib/autopay.js         信用卡自動扣繳、貸款每月自動扣款
 db/migrations/             既有資料庫的升級 SQL
 src/routes/                API
 public/                    前端（index.html、css、js/views）
+db/food_schema.sql         飲食日記的資料表（獨立的 Neon project）
+scripts/food-db-init.js    建立飲食日記的資料表
+src/food/                  飲食日記的 API（餐點、常吃清單、身體、運動、Apple 健康同步、Strong 匯入、AI）
+public/food/               飲食日記的前端（/food/）
 render.yaml                Render 部署設定
 ```
 
@@ -256,6 +308,16 @@ render.yaml                Render 部署設定
 | GET/POST/PUT | `/api/nail/customers`、`/api/nail/services`、`/api/nail/products`、`/api/nail/purchases`、POST `/api/nail/usage` | 美甲客戶、施做、商品、進貨、拿取 |
 | POST | `/api/accounts/reorder`、`/api/categories/reorder` | 拖曳排序 |
 | POST | `/api/import` | 匯入 JSON（清空後重建） |
+| GET | `/api/food/day/:date`、`/api/food/days?from=&to=` | 飲食日記：一天的全部資料、每日摘要 |
+| GET/POST/PUT/DELETE | `/api/food/meals`、POST `/api/food/meals/:id/photos`、GET/DELETE `/api/food/photos/:id` | 餐點、照片 |
+| GET/POST/PUT/DELETE | `/api/food/foods?q=` | 常吃清單（模糊搜尋） |
+| POST | `/api/food/ai/estimate` | AI 估算熱量與營養素 |
+| POST/DELETE | `/api/food/water`、PUT `/api/food/weights/:day`、`/api/food/sleeps/:day`、`/api/food/activity/:day` | 飲水、體重、睡眠、步數 |
+| GET/POST/PUT/DELETE | `/api/food/fasts`、POST `/api/food/fasts/start`、`/api/food/fasts/:id/stop` | 斷食 |
+| GET/POST/PUT/DELETE | `/api/food/workouts/:id` | 運動（含 Strong 菜單、PR） |
+| POST | `/api/food/strong/import`、`/api/food/strong/rematch` | Strong CSV 匯入、重新對應 |
+| POST | `/api/food/health/sync` | Apple 健康同步（用 `FOOD_SYNC_TOKEN`，不用登入） |
+| GET/PUT | `/api/food/settings`、GET `/api/food/export` | 設定、匯出 |
 
 ## 備份
 

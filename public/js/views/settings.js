@@ -22,6 +22,9 @@ export default {
         ${row('#/categories', 'sliders', '分類管理', '新增、改名、排序、換顏色')}
         ${row('#/import', 'download', '匯入資料', '從匯入檔（例如 Notion 轉出的資料）重建記帳本')}
       </div>
+      <div class="list">
+        ${row('/food/', 'sparkle', '飲食日記', '飲食、斷食、體重、運動紀錄（同一組密碼）')}
+      </div>
       <button class="btn ghost" id="logout">登出</button>`;
     el.querySelector('#logout').addEventListener('click', async () => {
       try {
