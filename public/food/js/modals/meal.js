@@ -81,7 +81,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
       <div class="tiny muted" id="m-timehint" hidden></div>
       <div class="quick-box">
         <div class="qhead"><b>${icon('sparkle', 14)} 常吃項目一鍵加入</b><span>點一下加入下方清單</span></div>
-        <div class="search2">${icon('search', 16)}<input id="m-search" placeholder="輸入第一個字搜尋，也可以打「水煮蛋1顆」" autocomplete="off" enterkeyhint="done" aria-label="搜尋食物"></div>
+        <div class="search2">${icon('search', 16)}<input id="m-search" placeholder="搜尋，或打「水煮蛋1顆」" autocomplete="off" enterkeyhint="done" aria-label="搜尋食物"></div>
         <div class="ac-list2" id="m-ac" hidden></div>
         <div class="qpills" id="m-quick"></div>
       </div>
