@@ -847,3 +847,37 @@ html, body { overflow-x: hidden; max-width: 100%; }
 
 .goal-links { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .custom-goal-tag { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin: -2px 0 8px; font-size: 11px; font-weight: 800; color: #B45309; background: #FFFBEB; border-radius: 999px; padding: 3px 10px; }
+
+/* 斷食：一天 24 小時時間軸、下一次斷食 */
+.fast-tl { margin-top: 12px; display: flex; flex-direction: column; gap: 3px; }
+.ft-bar { position: relative; height: 10px; border-radius: 5px; background: #FDF2E2; overflow: hidden; }
+.ft-seg { position: absolute; top: 0; bottom: 0; background: #232946; border-radius: 5px; }
+.ft-seg.from-prev { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.ft-seg.to-next { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.ft-seg.live { background: repeating-linear-gradient(45deg, #10B981 0 6px, #34D399 6px 12px); }
+.ft-now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #E11D48; border-radius: 1px; }
+.ft-ticks { display: flex; justify-content: space-between; font-size: 9px; color: var(--faint); font-weight: 700; font-variant-numeric: tabular-nums; }
+.fast-next { margin-top: 12px; display: flex; align-items: center; gap: 6px; padding: 9px 10px; border-radius: 12px; background: var(--mint-soft); }
+.fast-next .fn-dot { width: 8px; height: 8px; border-radius: 4px; background: #10B981; flex: none; animation: fnpulse 1.6s ease-in-out infinite; }
+@keyframes fnpulse { 50% { opacity: .35; } }
+.fast-next .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fast-next b { font-size: 12px; color: var(--mint-ink); font-weight: 800; }
+.fast-next small { font-size: 10px; color: var(--muted); font-weight: 600; }
+.fast-next .mini-btn { height: 28px; padding: 0 7px; font-size: 11px; flex: none; }
+
+/* 斷食卡（排在餐點時間軸裡） */
+.fast-item .fast-thumb { position: relative; width: 76px; height: 76px; flex-shrink: 0; border-radius: 12px; background: var(--soft); display: grid; place-items: center; }
+.fast-item.live .fast-thumb { background: var(--mint-soft); }
+.fast-item .fast-thumb .ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.fast-item .fast-thumb .ring-center b { font-size: 14px; font-weight: 800; color: var(--navy); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.fast-item .fast-thumb .ring-center span { font-size: 9px; color: var(--faint); font-weight: 700; }
+.fast-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.fast-chips span { font-size: 11px; font-weight: 800; color: var(--ink-2); background: var(--soft); border-radius: 7px; padding: 3px 8px; font-variant-numeric: tabular-nums; }
+.fast-chips .muted-chip { color: var(--faint); font-weight: 700; }
+.fast-btns { margin-top: 6px; }
+.fast-btns .mini-btn { height: 30px; font-size: 12px; }
+.fast-badge.done { background: var(--mint-soft); color: var(--mint-ink); }
+.fast-start-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.fast-start-row:empty { display: none; }
+.fast-start-btn { flex: 1; height: 42px; border-radius: 14px; border: 1.5px dashed var(--line); background: #fff; color: var(--navy); font-size: 13px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.fast-edit-link { align-self: flex-start; margin-top: 4px; font-size: 12px; }

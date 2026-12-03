@@ -115,36 +115,54 @@ export default {
       </section>`;
 
     // ---------- 斷食 ----------
-    const fa = d.fast.active;
+    // ---------- 斷食（跟餐點排在同一條時間軸）----------
+    // 進行中：顯示在開始那天（依開始時間排）；結束後：移到結束那天（依結束時間排），前一天就不再顯示
+    const dayStart = new Date(`${day}T00:00:00`);
+    const dayEnd = new Date(dayStart.getTime() + 86400000);
+    const isToday = day === todayStr();
     const fd = d.fast.done;
-    const shown = fa || fd;
-    let fastInner;
-    if (shown) {
-      const end = fa ? new Date() : new Date(fd.end_at);
-      const mins = (end - new Date(shown.start_at)) / 60000;
-      const pct = mins / (shown.target_hours * 60);
-      fastInner = `
-        <div class="goal-row">
-          <div class="ring-wrap">${ring(92, 8, pct, '#232946', '#EEF0F6', `斷食 ${hm(mins)}`)}
-            <div class="ring-center"><b style="font-size:12px;line-height:1.2">${hm(mins).replace(' 小時 ', '小時 ')}</b><span>/ ${shown.target_hours} 小時</span></div></div>
-          <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
-            <div style="display:flex;align-items:center;gap:6px"><b style="font-size:14px">斷食計時</b>
-              <span class="fast-badge ${fa ? 'on' : ''}">${fa ? '進行中' : pct >= 1 ? '已達標' : '已結束'}</span></div>
-            <span class="meta-xs" style="font-size:12px">${fa ? `${relDay(fa.start_at)} 開始斷食` : `${mdhm(fd.start_at)} → ${mdhm(fd.end_at)}`}</span>
-            <div class="mini-row" style="max-width:220px">
-              ${fa ? '<button type="button" class="mini-btn" data-fadj="-30">−30分</button><button type="button" class="mini-btn" data-fadj="30">+30分</button>' : ''}
-              <button type="button" class="mini-btn" data-act="fast-edit">編輯</button></div>
+    const faAll = d.fast.active;
+    const faStart = faAll ? new Date(faAll.start_at) : null;
+    // 這天要不要顯示進行中的斷食：開始那天，或還沒結束的今天
+    const fa = faAll && ((faStart >= dayStart && faStart < dayEnd) || (isToday && faStart < dayStart)) ? faAll : null;
+    const shown = fd || fa;
+    const fastMins = (f) => ((f.end_at ? new Date(f.end_at) : new Date()) - new Date(f.start_at)) / 60000;
+    const hmShort = (m) => `${Math.floor(m / 60) ? `${Math.floor(m / 60)}小時 ` : ''}${Math.floor(m % 60)}分鐘`;
+    // 開始時間：以「正在看的這天」為準，寫「前一天 21:43」
+    const startLabel = (at) => {
+      const t = new Date(at); const ds = dateStr(t);
+      return ds === day ? clock(t) : ds === addDays(day, -1) ? `前一天 ${clock(t)}` : `${t.getMonth() + 1}/${t.getDate()} ${clock(t)}`;
+    };
+    const fastItem = (f) => {
+      const live = !f.end_at;
+      const mins = fastMins(f);
+      const pct = mins / (f.target_hours * 60);
+      return `
+      <article class="mcard fast-item ${live ? 'live' : ''}" aria-label="斷食">
+        <div class="meal2">
+          <div class="fast-thumb">${ring(64, 6, pct, live ? '#10B981' : '#232946', '#E4E7F0', `斷食 ${hm(mins)}`)}
+            <div class="ring-center"><b>${Math.floor(mins / 60)}:${String(Math.floor(mins % 60)).padStart(2, '0')}</b><span>/${f.target_hours}h</span></div></div>
+          <div class="meal2-body">
+            <div class="meal2-top">
+              <span class="meal2-title"><b>斷食</b>
+                ${live ? '<span class="fast-badge on">進行中</span>' : pct >= 1 ? '<span class="fast-badge done">已達標</span>' : ''}</span>
+              ${live ? '' : ck('fast', '斷食')}
+            </div>
+            <span class="meta-xs" style="font-size:12px">${live ? `${relDay(f.start_at)} 開始斷食` : `${startLabel(f.start_at)} → ${clock(new Date(f.end_at))}`}</span>
+            <div class="fast-chips"><span>${hmShort(mins)}</span><span>${Math.round(pct * 100)}%</span>
+              ${live ? `<span class="muted-chip">目標 ${clock(new Date(new Date(f.start_at).getTime() + f.target_hours * 3600000))}</span>` : ''}</div>
+            ${live ? `<div class="mini-row fast-btns">
+              <button type="button" class="mini-btn navy" id="fast-toggle">結束斷食</button><button type="button" class="mini-btn" data-fadj="-30">−30分</button><button type="button" class="mini-btn" data-fadj="30">+30分</button>
+              <button type="button" class="mini-btn" data-act="fast-edit-live">編輯</button></div>`
+              : `<button type="button" class="txt-link navy fast-edit-link" data-act="fast-edit-done">${icon('pen', 12)} 編輯</button>`}
           </div>
-        </div>`;
-    } else {
-      fastInner = `<div class="row-between"><span class="meta-xs" style="font-size:12px">這天沒有斷食紀錄</span><button type="button" class="mini-btn" data-act="fast-edit">補記</button></div>`;
-    }
-    const fastCard = `
-      <section class="mcard pad16" aria-label="斷食">
-        <div class="mhead"><span class="mlabel strong">${icon('timer', 14)} ${fa ? `斷食中（${fa.target_hours}:${24 - fa.target_hours}）` : `斷食（${s.fast_hours}:${24 - s.fast_hours}）`}</span>
-          <span style="display:inline-flex;align-items:center;gap:8px"><button type="button" class="mini-btn" id="fast-toggle" style="border-radius:999px">${fa ? '結束斷食' : '開始斷食'}</button>${shown ? ck('fast', '斷食') : ''}</span></div>
-        ${fastInner}
-      </section>`;
+        </div>
+      </article>`;
+    };
+    // 時間軸上的時間：完成的用結束時間；進行中的用開始時間（從前一天延續到今天的放最上面）
+    const fastEntries = [];
+    if (fd) fastEntries.push({ t: clock(new Date(fd.end_at)), html: fastItem(fd) });
+    if (fa) fastEntries.push({ t: faStart < dayStart ? '00:00' : clock(faStart), html: fastItem(fa) });
 
     // ---------- 餐點 ----------
     const mealCard = (m) => `
@@ -170,11 +188,15 @@ export default {
       </article>`;
     const foodTab = `
       ${goalCard}
-      ${fastCard}
       <div class="sec-head"><div style="display:flex;align-items:center;gap:8px"><h2>${day === todayStr() ? '今日' : ''}飲食紀錄</h2><span class="count-pill">${d.meals.length} 餐</span></div>
         <span class="total-kcal">當日總熱量：<b>${fmt(eaten)}</b> kcal</span></div>
-      ${d.meals.length ? `<div class="stack-s" style="gap:12px">${d.meals.map(mealCard).join('')}</div>` : `
-        <div class="empty2"><span class="e-ic">${icon('utensils', 20)}</span><b>尚無飲食紀錄</b><span class="meta-xs" style="font-size:12px">點右下角「＋」新增這天的餐點</span></div>`}`;
+      ${d.meals.length || fastEntries.length ? `<div class="stack-s" style="gap:12px">${[...d.meals.map((m) => ({ t: m.time, html: mealCard(m) })), ...fastEntries]
+        .sort((a, b) => a.t.localeCompare(b.t)).map((e) => e.html).join('')}</div>` : `
+        <div class="empty2"><span class="e-ic">${icon('utensils', 20)}</span><b>尚無飲食紀錄</b><span class="meta-xs" style="font-size:12px">點右下角「＋」新增這天的餐點</span></div>`}
+      <div class="fast-start-row">
+        ${isToday && !faAll ? `<button type="button" class="fast-start-btn" id="fast-toggle">${icon('timer', 14)} 開始斷食（${s.fast_hours}:${24 - s.fast_hours}）</button>` : ''}
+        ${!fd ? `<button type="button" class="txt-link" data-act="fast-edit">${icon('plus', 12, 2.5)} 補記斷食</button>` : ''}
+      </div>`;
 
     // ---------- 身體 & 運動 ----------
     const sl = d.sleep;
@@ -259,7 +281,9 @@ export default {
       nutri: () => openNutrition(d, { goalKcal }),
       'goal-edit': () => openDayGoal({ date: day, d, onSaved: reload }),
       review: () => openReview(day),
-      'fast-edit': () => openFast({ fast: shown, active: Boolean(fa), hours: s.fast_hours, onSaved: reload }),
+      'fast-edit': () => openFast({ fast: null, active: false, hours: s.fast_hours, onSaved: reload }),
+      'fast-edit-done': () => openFast({ fast: fd, active: false, hours: s.fast_hours, onSaved: reload }),
+      'fast-edit-live': () => openFast({ fast: fa, active: true, hours: s.fast_hours, onSaved: reload }),
     };
     el.addEventListener('click', onClick);
     el.addEventListener('change', onChange);
@@ -273,7 +297,7 @@ export default {
       const t = e.target;
       const act = t.closest('[data-act]');
       if (act) { actions[act.dataset.act](); return; }
-      if (t.closest('#fab')) { openQuickMenu({ date: day, actions: { ...actions, fast: toggleFast }, fastActive: Boolean(fa) }); return; }
+      if (t.closest('#fab')) { openQuickMenu({ date: day, actions: { ...actions, fast: toggleFast }, fastActive: Boolean(faAll) }); return; }
       if (t.closest('#share-btn')) { openShare(d, on); return; }
       const fm = t.closest('[data-fillmac]');
       if (fm) {
@@ -323,10 +347,10 @@ export default {
     }
     async function toggleFast() {
         try {
-          if (fa) {
-            const mins = (Date.now() - new Date(fa.start_at)) / 60000;
-            if (mins < 60 && confirm('這次斷食不到 1 小時，要直接刪除這筆紀錄嗎？\n（按「取消」會照常結束並保留）')) await api.del(`/fasts/${fa.id}`);
-            else await api.post(`/fasts/${fa.id}/stop`, {});
+          if (faAll) {
+            const mins = (Date.now() - new Date(faAll.start_at)) / 60000;
+            if (mins < 60 && confirm('這次斷食不到 1 小時，要直接刪除這筆紀錄嗎？\n（按「取消」會照常結束並保留）')) await api.del(`/fasts/${faAll.id}`);
+            else await api.post(`/fasts/${faAll.id}/stop`, {});
             toast('斷食結束');
           } else { await api.post('/fasts/start', { target_hours: s.fast_hours }); toast('開始斷食'); }
           reload();

@@ -112,6 +112,25 @@ function textSummary(d, p) {
   return lines.join('\n');
 }
 
+// 把照片抓下來、縮成 240px，換成 data: 圖片，畫圖卡時就一定畫得出來
+async function inlineImg(img) {
+  try {
+    const res = await fetch(img.getAttribute('src'), { credentials: 'same-origin' });
+    if (!res.ok) throw new Error();
+    const bmp = await createImageBitmap(await res.blob());
+    const size = 240;
+    const scale = Math.max(size / bmp.width, size / bmp.height);
+    const c = document.createElement('canvas'); c.width = size; c.height = size;
+    const w = bmp.width * scale; const h = bmp.height * scale;
+    c.getContext('2d').drawImage(bmp, (size - w) / 2, (size - h) / 2, w, h);
+    const url = c.toDataURL('image/jpeg', 0.85);
+    await new Promise((r) => { img.onload = r; img.onerror = r; img.src = url; });
+  } catch {
+    // 抓不到就換成淡色方塊，不要留白框
+    img.replaceWith(Object.assign(document.createElement('div'), { style: img.getAttribute('style') + ';background:#EEF0F6' }));
+  }
+}
+
 export async function openShare(d, on) {
   const p = pick(d, on);
   const empty = !p.meals.length && !p.workouts.length && p.weight === null && p.water === null && !p.fast && !p.sleep && p.steps === null;
@@ -130,8 +149,12 @@ export async function openShare(d, on) {
   try {
     const lib = await loadLib();
     const node = host.firstElementChild;
-    await Promise.all([...node.querySelectorAll('img')].map((img) => (img.complete ? null : new Promise((r) => { img.onload = r; img.onerror = r; }))));
-    const blob = await lib.toBlob(node, { pixelRatio: 1080 / 420, backgroundColor: '#ffffff', skipFonts: true, cacheBust: false });
+    // iPhone Safari 畫圖卡時常常抓不到照片（變空白）：先自己把照片縮小轉成內嵌圖片，再畫
+    await Promise.all([...node.querySelectorAll('img')].map(inlineImg));
+    const opts = { pixelRatio: 1080 / 420, backgroundColor: '#ffffff', skipFonts: true, cacheBust: false };
+    // Safari 第一次畫常常漏掉圖片，先空跑一次
+    if (/iP(hone|ad|od)|Safari/.test(navigator.userAgent) && !/Chrome|Android/.test(navigator.userAgent)) await lib.toBlob(node, opts).catch(() => null);
+    const blob = await lib.toBlob(node, opts);
     file = new File([blob], `飲食運動紀錄_${d.date}.png`, { type: 'image/png' });
     const url = URL.createObjectURL(blob);
     $('#sh-prev').innerHTML = `<img src="${url}" alt="分享圖卡">`;

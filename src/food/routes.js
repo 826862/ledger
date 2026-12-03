@@ -330,7 +330,7 @@ const WORKOUT_SUMMARY = `
     LEFT JOIN LATERAL (SELECT id, name FROM strong_sessions ss WHERE ss.workout_id = w.id ORDER BY started_at LIMIT 1) s ON TRUE`;
 
 async function dayData(day) {
-  const [settings, meals, water, weight, prevWeight, fastNow, fastDone, sleep, activity, workouts, meta] = await Promise.all([
+  const [settings, meals, water, weight, prevWeight, fastNow, fastDone, sleep, activity, workouts, meta, fastSpan] = await Promise.all([
     getSettings(),
     query(`${MEAL_SELECT} WHERE m.eaten_at::date = $1 ORDER BY m.eaten_at, m.id`, [day]),
     query(`SELECT id, to_char(logged_at, 'HH24:MI') AS time, ml FROM water_logs WHERE logged_at::date = $1 ORDER BY logged_at`, [day]),
@@ -342,6 +342,9 @@ async function dayData(day) {
     query('SELECT day, steps, active_kcal, exercise_min, updated_at FROM daily_activity WHERE day = $1', [day]),
     query(`${WORKOUT_SUMMARY} WHERE w.hidden = FALSE AND w.start_at::date = $1 ORDER BY w.start_at`, [day]),
     query('SELECT training, share, goals, goal_custom FROM day_meta WHERE day = $1', [day]),
+    // 跟這天有重疊的斷食（跨日的也算），畫一天 24 小時的時間軸用
+    query(`SELECT id, start_at, end_at, target_hours FROM fasts
+            WHERE start_at < ($1::date + 1) AND COALESCE(end_at, now()) > $1::date ORDER BY start_at`, [day]),
   ]);
   const m = meta.rows[0] || { training: null, share: {}, goals: null, goal_custom: null };
   // 訓練日：手動指定優先，沒指定就看這天有沒有運動
@@ -361,7 +364,7 @@ async function dayData(day) {
     water: { ml: water.rows.reduce((s, w) => s + w.ml, 0), logs: water.rows },
     weight: weight.rows[0] || null,
     prev_weight: prevWeight.rows[0] || null,
-    fast: { active: fastNow.rows[0] || null, done: fastDone.rows[0] || null },
+    fast: { active: fastNow.rows[0] || null, done: fastDone.rows[0] || null, span: fastSpan.rows },
     sleep: sleep.rows[0] || null,
     activity: activity.rows[0] || null,
     workouts: workouts.rows,
