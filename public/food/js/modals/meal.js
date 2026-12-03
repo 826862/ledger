@@ -5,15 +5,16 @@ import { builtinKcal } from '../fooddb.js';
 
 export const CATEGORIES = ['早餐', '早午餐', '午餐', '午晚餐', '晚餐', '宵夜', '零食/飲料', '營養劑'];
 const NUTRI = ['kcal', 'protein', 'carb', 'fat'];
-export const UNITS = ['g', '顆', '個', '份', '片', '杯', '碗', 'ml'];
+export const UNITS = ['g', '顆', '個', '份', '片', '杯', '碗', '根', '條', '包', '瓶', '匙', 'ml'];
 
 // 「水煮蛋1顆」「小籠包 4個」「雞胸肉 120g」→ 名稱、數量、單位
 export function splitAmount(text) {
-  const m = String(text || '').trim().match(/^(.+?)\s*[x×*]?\s*(\d+(?:\.\d+)?)\s*(顆|個|份|片|杯|碗|g|G|克|公克|ml|ML|毫升|cc)?$/);
+  const m = String(text || '').trim().match(/^(.+?)\s*[x×*]?\s*(\d+(?:\.\d+)?)\s*(顆|個|份|片|杯|碗|根|條|包|瓶|匙|勺|g|G|克|公克|ml|ML|毫升|cc)?$/);
   if (!m || !m[1].trim()) return { name: String(text || '').trim(), amount: null, unit: null };
   let unit = m[3] || null;
   if (unit && /^(g|G|克|公克)$/.test(unit)) unit = 'g';
   if (unit && /^(ml|ML|毫升|cc)$/.test(unit)) unit = 'ml';
+  if (unit === '勺') unit = '匙';
   return { name: m[1].trim(), amount: Number(m[2]), unit };
 }
 const basisOf = (unit) => (unit === 'g' || unit === 'ml' ? 100 : 1);
@@ -212,7 +213,11 @@ export async function openMealModal({ date, meal = null, onSaved }) {
           <select data-f="unit" aria-label="${esc(it.name)} 單位">${UNITS.map((u) => `<option ${u === it.unit ? 'selected' : ''}>${u}</option>`).join('')}${UNITS.includes(it.unit) ? '' : `<option selected>${esc(it.unit)}</option>`}</select></span>
         <label class="gbox kc ${hasKcal ? '' : 'empty'}"><input inputmode="numeric" value="${hasKcal ? it.kcal : ''}" data-f="kcal" aria-label="${esc(it.name)} 熱量" placeholder="?">kcal</label>
       </div>
-      <div class="frow-src" data-src>${srcText(it)}</div>
+      <button type="button" class="frow-src" data-macedit aria-expanded="${Boolean(it._open)}"><span data-src>${srcText(it)}</span><span class="mac-edit-link">${icon('pen', 10)}${it._open ? '收起' : '自己填營養素'}</span></button>
+      ${it._open ? `<div class="frow-mac">
+        ${[['protein', '蛋白質'], ['carb', '碳水'], ['fat', '脂肪']].map(([k, l]) => `<label class="gbox mac"><span>${l}</span><input inputmode="decimal" value="${it[k] ?? ''}" data-f="${k}" aria-label="${esc(it.name)} ${l}（克）" placeholder="?">g</label>`).join('')}
+      </div>
+      <div class="tiny muted mac-hint">填好蛋白質、碳水、脂肪，熱量會自動算（也可以自己改）；按「存常用」下次就會自動帶入</div>` : ''}
     </div>`;
   }
   function renderItems() {
@@ -226,6 +231,10 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     if (document.activeElement !== kc) kc.value = it.kcal ?? '';
     kc.closest('.gbox').classList.toggle('empty', it.kcal === null || it.kcal === undefined);
     row.querySelector('[data-src]').textContent = srcText(it);
+    for (const k of ['protein', 'carb', 'fat']) {
+      const inp = row.querySelector(`[data-f="${k}"]`);
+      if (inp && document.activeElement !== inp) inp.value = it[k] ?? '';
+    }
     renderTotals();
   }
   // 名稱欄打「水煮蛋1顆」，離開欄位時自動拆成名稱＋數量＋單位
@@ -246,8 +255,22 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     if (f === 'amount') { it.amount = e.target.value === '' ? null : Number(e.target.value); recalc(it); refreshRow(i); }
     if (f === 'kcal') {
       it.kcal = e.target.value === '' ? null : Number(e.target.value);
-      it.source = it.kcal === null ? null : 'manual'; it._food = null; it._builtin = false;
-      for (const n of ['protein', 'carb', 'fat']) it[n] = null;
+      // 原本是常吃清單／AI／內建表的數字才清掉營養素；自己填的營養素保留
+      if (it.source !== 'manual') for (const n of ['protein', 'carb', 'fat']) it[n] = null;
+      it.source = 'manual'; it._food = null; it._builtin = false; it._kcalAuto = false;
+      it._per = perBasis(it); it._perState = it.state; it._perUnit = it.unit;
+      refreshRow(i);
+    }
+    if (f === 'protein' || f === 'carb' || f === 'fat') {
+      // 從常吃清單／AI／內建表的數字開始改：熱量改成跟著自己填的營養素算
+      if (it.source !== 'manual' || it._builtin) { it._kcalAuto = true; for (const n of ['protein', 'carb', 'fat']) if (n !== f) it[n] = null; }
+      it[f] = e.target.value === '' ? null : Number(e.target.value);
+      it.source = 'manual'; it._food = null; it._builtin = false;
+      // 熱量沒有自己填的話，用 蛋白質×4＋碳水×4＋脂肪×9 自動算
+      if (it._kcalAuto || it.kcal === null || it.kcal === undefined) {
+        const p = Number(it.protein) || 0; const c = Number(it.carb) || 0; const fa = Number(it.fat) || 0;
+        it.kcal = p || c || fa ? Math.round(p * 4 + c * 4 + fa * 9) : null; it._kcalAuto = true;
+      }
       it._per = perBasis(it); it._perState = it.state; it._perUnit = it.unit;
       refreshRow(i);
     }
@@ -265,6 +288,11 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     const i = Number(row.dataset.i); const it = st.items[i];
     if (e.target.closest('[data-del]')) { st.items.splice(i, 1); renderItems(); return; }
     if (e.target.closest('[data-pin]')) { it.pin = !it.pin; renderItems(); return; }
+    if (e.target.closest('[data-macedit]')) {
+      it._open = !it._open; renderItems();
+      if (it._open) { const inp = $(`#m-items .frow[data-i="${i}"] [data-f="protein"]`); if (inp) inp.focus(); }
+      return;
+    }
     const sb = e.target.closest('[data-st]');
     if (sb) { it.state = sb.dataset.st; recalc(it); renderItems(); }
   });
@@ -355,7 +383,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
           category: st.category,
           items: targets.map((it) => ({ name: it.name, amount: it.amount, unit: it.unit, state: it.state })),
         });
-        targets.forEach((it, i) => { Object.assign(it, r.items[i], { source: 'ai' }); it._food = null; it._builtin = false; it._per = perBasis(it); it._perState = it.state; it._perUnit = it.unit; });
+        targets.forEach((it, i) => { mergeAi(it, r.items[i]); it._food = null; it._builtin = false; it._per = perBasis(it); it._perState = it.state; it._perUnit = it.unit; });
         renderItems();
         toast(`已計算 ${targets.length} 項`);
       } catch (err) { showError(err); }
@@ -373,7 +401,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
             category: st.category,
             items: miss.map((it) => ({ name: it.name, amount: it.amount, unit: it.unit, state: it.state })),
           });
-          miss.forEach((it, i) => { Object.assign(it, r.items[i], { source: 'ai' }); it._food = null; it._builtin = false; });
+          miss.forEach((it, i) => { mergeAi(it, r.items[i]); it._food = null; it._builtin = false; });
           renderItems();
         } catch { /* 略過 */ }
       }
@@ -437,6 +465,16 @@ async function askEndFast(date, time, onSaved) {
   }));
 }
 
+// AI 結果併進項目：自己填過的數字（source = manual）保留，只補空的
+function mergeAi(it, r) {
+  if (!r) return;
+  if (it.source === 'manual') {
+    for (const k of ['kcal', 'protein', 'carb', 'fat']) if ((it[k] === null || it[k] === undefined) && r[k] !== undefined) it[k] = r[k];
+  } else {
+    Object.assign(it, r, { source: 'ai' });
+  }
+}
+
 // 一餐裡缺熱量或缺蛋白質／碳水／脂肪的項目
 export function lacksMacros(meal) {
   return (meal.items || []).some((it) => String(it.name || '').trim() && (it.kcal === null || it.kcal === undefined || it.protein === null || it.protein === undefined));
@@ -450,7 +488,7 @@ export async function fillMacros(meal) {
     category: meal.category,
     items: targets.map((it) => ({ name: it.name, amount: it.amount, unit: it.unit, state: it.state })),
   });
-  targets.forEach((it, i) => Object.assign(it, r.items[i], { source: 'ai' }));
+  targets.forEach((it, i) => mergeAi(it, r.items[i]));
   return api.put(`/meals/${meal.id}`, {
     date: meal.date, time: meal.time, category: meal.category, title: meal.title || null,
     fullness: meal.fullness, rating: meal.rating ?? null, with_drink: Boolean(meal.with_drink), with_alcohol: Boolean(meal.with_alcohol),
