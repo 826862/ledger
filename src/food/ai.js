@@ -1,5 +1,5 @@
 // 用 Gemini 估算每一項食物的熱量與三大營養素
-// 需要環境變數 GEMINI_API_KEY；模型可用 GEMINI_MODEL 換（預設 gemini-2.5-flash）
+// 需要環境變數 GEMINI_API_KEY；模型可用 GEMINI_MODEL 指定（預設 gemini-3.5-flash-lite，不能用時自動改用其他模型）
 const { httpError } = require('./util');
 
 const STATE_LABEL = { raw: '生重', cooked: '熟重' };
@@ -11,30 +11,45 @@ function describe(item, i) {
 }
 
 // 呼叫 Gemini，要求回傳 JSON，回傳解析後的物件
+// Google 會陸續停用舊模型：先用 GEMINI_MODEL，再依序試下面的模型，遇到「模型不能用」就自動換下一個
+const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+let workingModel = null; // 記住最後一次成功的模型，下次直接用
+function modelList() {
+  return [...new Set([workingModel, process.env.GEMINI_MODEL, ...FALLBACK_MODELS].filter(Boolean))];
+}
+function modelUnavailable(status, msg) {
+  return status === 404 || /no longer available|not found|not supported|deprecated|is not available/i.test(msg || '');
+}
 async function callGemini(parts) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw httpError(503, '還沒設定 GEMINI_API_KEY，無法使用 AI 功能');
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   const base = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com';
-  const res = await fetch(`${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-    }),
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    const msg = data && data.error && data.error.message;
-    throw httpError(502, `AI 回應失敗${msg ? `：${msg}` : `（${res.status}）`}`);
+  let lastErr = null;
+  for (const model of modelList()) {
+    const res = await fetch(`${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const msg = data && data.error && data.error.message;
+      lastErr = httpError(502, `AI 回應失敗${msg ? `：${msg}` : `（${res.status}）`}`);
+      if (modelUnavailable(res.status, msg)) { if (workingModel === model) workingModel = null; continue; }
+      throw lastErr;
+    }
+    workingModel = model;
+    const text = (((data || {}).candidates || [])[0]?.content?.parts || []).map((p) => p.text || '').join('');
+    try {
+      return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    } catch {
+      throw httpError(502, 'AI 回傳的格式看不懂，請再試一次');
+    }
   }
-  const text = (((data || {}).candidates || [])[0]?.content?.parts || []).map((p) => p.text || '').join('');
-  try {
-    return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
-  } catch {
-    throw httpError(502, 'AI 回傳的格式看不懂，請再試一次');
-  }
+  throw lastErr || httpError(502, 'AI 目前沒有可用的模型');
 }
 
 async function estimate(items, context = {}) {
@@ -42,7 +57,6 @@ async function estimate(items, context = {}) {
   if (!list.length) throw httpError(400, '先輸入至少一項食物');
   if (list.length > 30) throw httpError(400, '一次最多 30 項');
 
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   const prompt = [
     '你是台灣的營養師。請估算下列每一項食物「這個份量」的熱量與三大營養素。',
     '規則：',
@@ -62,7 +76,7 @@ async function estimate(items, context = {}) {
   if (!Array.isArray(out) || out.length !== list.length) throw httpError(502, 'AI 回傳的項目數量不對，請再試一次');
   const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
   return {
-    model,
+    model: workingModel,
     items: out.map((x) => ({
       kcal: n(x.kcal) === null ? null : Math.round(n(x.kcal)),
       protein: n(x.protein),
