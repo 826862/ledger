@@ -4,7 +4,7 @@ import {
   esc, fmt, icon, ring, toast, showError, todayStr, dateStr, addDays, parseDate, hm, clock, mdhm,
   FULLNESS, SLEEP_QUALITY, KIND_ICON,
 } from '../ui.js';
-import { openMealModal } from '../modals/meal.js';
+import { openMealModal, lacksMacros, fillMacros } from '../modals/meal.js';
 import { openWorkoutModal, typeLabel } from '../modals/workout.js';
 import { openWeight, openWater, openSleep, openSteps, openFast, openQuickMenu } from '../modals/small.js';
 import { openShare } from '../modals/share.js';
@@ -105,6 +105,7 @@ export default {
             ${macro('蛋白質', d.totals.protein, g.protein, '#232946')}
             ${macro('碳水', d.totals.carb, g.carb, '#F59E0B')}
             ${macro('脂肪', d.totals.fat, g.fat, '#94A3B8')}
+            ${d.meals.some(lacksMacros) ? `<button type="button" class="fillmac-btn" data-fillmac="all">${icon('sparkle', 12)} ${d.meals.filter(lacksMacros).length} 餐缺營養素，AI 一次補齊</button>` : ''}
             <button type="button" class="nu-link" data-act="nutri">營養分析 ${icon('chev-right', 12, 2.5)}</button>
           </div>
         </div>
@@ -159,7 +160,7 @@ export default {
                 ${ck(`meal:${m.id}`, `${m.category} ${m.time}`)}</span>
             </div>
             ${m.items.length ? `<button type="button" class="chips2 meal2-open" data-meal="${m.id}">${m.items.map((it) => `<span class="chip2">${esc(it.name)}${it.amount ? ` <span>(${stLabel(it.state)}${fmt(it.amount, 1)}${esc(it.unit)})</span>` : ''}</span>`).join('')}</button>` : ''}
-            ${m.protein !== null && m.protein !== undefined ? `<span class="meal2-mac"><span>蛋白質 <b>${fmt(m.protein, 1)}</b>g</span><span>碳水 <b>${fmt(m.carb, 1)}</b>g</span><span>脂肪 <b>${fmt(m.fat, 1)}</b>g</span></span>` : ''}
+            ${lacksMacros(m) ? `<button type="button" class="fillmac-btn" data-fillmac="${m.id}">${icon('sparkle', 12)} 營養素還沒算，按這裡用 AI 補齊</button>` : m.protein !== null && m.protein !== undefined ? `<span class="meal2-mac"><span>蛋白質 <b>${fmt(m.protein, 1)}</b>g</span><span>碳水 <b>${fmt(m.carb, 1)}</b>g</span><span>脂肪 <b>${fmt(m.fat, 1)}</b>g</span></span>` : ''}
             ${m.note ? `<span class="meta-xs">備註：${esc(m.note)}</span>` : ''}
           </div>
         </div>
@@ -265,6 +266,13 @@ export default {
       if (act) { actions[act.dataset.act](); return; }
       if (t.closest('#fab')) { openQuickMenu({ date: day, actions }); return; }
       if (t.closest('#share-btn')) { openShare(d, on); return; }
+      const fm = t.closest('[data-fillmac]');
+      if (fm) {
+        const list = fm.dataset.fillmac === 'all' ? d.meals.filter(lacksMacros) : d.meals.filter((x) => x.id === Number(fm.dataset.fillmac));
+        fm.disabled = true; fm.textContent = 'AI 計算中…';
+        try { for (const m of list) await fillMacros(m); toast('營養素已補齊'); reload(); } catch (err) { fm.disabled = false; showError(err); reload(); }
+        return;
+      }
       const mealBtn = t.closest('[data-meal]');
       if (mealBtn) { const m = d.meals.find((x) => x.id === Number(mealBtn.dataset.meal)); openMealModal({ date: day, meal: m, onSaved: reload }); return; }
       const w = t.closest('[data-water]');

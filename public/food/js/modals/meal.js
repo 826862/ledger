@@ -409,3 +409,28 @@ export async function openMealModal({ date, meal = null, onSaved }) {
   renderPhotos(); renderPills(); renderItems();
   try { foods = await api.get('/foods?limit=40'); renderQuick(); } catch (err) { showError(err); }
 }
+
+// 一餐裡缺熱量或缺蛋白質／碳水／脂肪的項目
+export function lacksMacros(meal) {
+  return (meal.items || []).some((it) => String(it.name || '').trim() && (it.kcal === null || it.kcal === undefined || it.protein === null || it.protein === undefined));
+}
+// 不用打開編輯畫面，直接請 AI 補齊這一餐缺的營養素並存回去
+export async function fillMacros(meal) {
+  const items = meal.items.map((it) => ({ ...it }));
+  const targets = items.filter((it) => String(it.name || '').trim() && (it.kcal === null || it.kcal === undefined || it.protein === null || it.protein === undefined));
+  if (!targets.length) return meal;
+  const r = await api.post('/ai/estimate', {
+    category: meal.category,
+    items: targets.map((it) => ({ name: it.name, amount: it.amount, unit: it.unit, state: it.state })),
+  });
+  targets.forEach((it, i) => Object.assign(it, r.items[i], { source: 'ai' }));
+  return api.put(`/meals/${meal.id}`, {
+    date: meal.date, time: meal.time, category: meal.category, title: meal.title || null,
+    fullness: meal.fullness, rating: meal.rating ?? null, with_drink: Boolean(meal.with_drink), with_alcohol: Boolean(meal.with_alcohol),
+    note: meal.note || '', totals_manual: false,
+    items: items.map((it) => ({
+      name: it.name, amount: it.amount, unit: it.unit, state: it.state,
+      kcal: it.kcal, protein: it.protein, carb: it.carb, fat: it.fat, source: it.source, food_id: it.food_id,
+    })),
+  });
+}

@@ -784,3 +784,6 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .ai-strip small { font-size: 11px; color: var(--muted); font-weight: 600; }
 .meal2-mac { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--muted); font-weight: 600; }
 .meal2-mac b { color: var(--navy); font-weight: 800; }
+
+.fillmac-btn { align-self: flex-start; border: 1px dashed #F59E0B; background: #FFFBEB; color: #B45309; border-radius: 10px; padding: 5px 10px; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; gap: 4px; }
+.fillmac-btn:disabled { opacity: .6; }
