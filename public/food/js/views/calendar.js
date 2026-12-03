@@ -26,6 +26,7 @@ export default {
     const blanks = first.getDay();
 
     el.innerHTML = `
+      <header class="bar"><a class="icon-btn" href="#/" aria-label="回到首頁">${icon('chev-left', 22)}</a><h1>月曆</h1><span class="bar-spacer"></span></header>
       <header class="day-head">
         <div class="day-nav">
           <a class="icon-btn" href="#/calendar?m=${shiftMonth(ym, -1)}" aria-label="上個月">${icon('chev-left', 22)}</a>

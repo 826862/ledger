@@ -2,7 +2,7 @@
 const express = require('express');
 const { query, tx } = require('./db');
 const { httpError, wrap, num, round1, isDate, isTime, requireDate, basisOf, getSettings, saveSettings } = require('./util');
-const { estimate } = require('./ai');
+const { estimate, readWorkoutImage, readSleepImage } = require('./ai');
 const { importStrong, matchStrong } = require('./strong');
 
 const router = express.Router();
@@ -229,6 +229,17 @@ router.post('/foods', wrap(async (req, res) => {
   res.json(rows[0]);
 }));
 
+// 用名稱釘選／取消釘選（新增餐點時的「存常用」）
+router.post('/foods/pin', wrap(async (req, res) => {
+  const name = String((req.body || {}).name || '').trim();
+  if (!name) throw httpError(400, '請輸入名稱');
+  await query(
+    `INSERT INTO foods (name, pinned) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET pinned = EXCLUDED.pinned`,
+    [name, Boolean(req.body.pinned)]
+  );
+  res.json({ ok: true });
+}));
+
 router.put('/foods/:id', wrap(async (req, res) => {
   const b = req.body || {};
   const name = String(b.name || '').trim();
@@ -258,6 +269,18 @@ router.post('/ai/estimate', wrap(async (req, res) => {
   res.json(await estimate(cleanItems(b.items), { category: b.category, title: b.title }));
 }));
 
+// Apple Watch／健身 App 的運動截圖 → 運動資料（前端確認後再用 POST /workouts 存）
+router.post('/ai/workout-image', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), wrap(async (req, res) => {
+  const today = isDate(req.query.today) ? req.query.today : new Date().toISOString().slice(0, 10);
+  res.json(await readWorkoutImage(req.body, req.headers['content-type'], today));
+}));
+
+// 健康 App／Apple Watch 的睡眠截圖 → 就寢、起床、睡眠時數
+router.post('/ai/sleep-image', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), wrap(async (req, res) => {
+  const today = isDate(req.query.today) ? req.query.today : new Date().toISOString().slice(0, 10);
+  res.json(await readSleepImage(req.body, req.headers['content-type'], today));
+}));
+
 // ---------------------------------------------------------------------
 // 一天的全部資料
 // ---------------------------------------------------------------------
@@ -273,7 +296,7 @@ const WORKOUT_SUMMARY = `
     LEFT JOIN LATERAL (SELECT id, name FROM strong_sessions ss WHERE ss.workout_id = w.id ORDER BY started_at LIMIT 1) s ON TRUE`;
 
 async function dayData(day) {
-  const [settings, meals, water, weight, prevWeight, fastNow, fastDone, sleep, activity, workouts] = await Promise.all([
+  const [settings, meals, water, weight, prevWeight, fastNow, fastDone, sleep, activity, workouts, meta] = await Promise.all([
     getSettings(),
     query(`${MEAL_SELECT} WHERE m.eaten_at::date = $1 ORDER BY m.eaten_at, m.id`, [day]),
     query(`SELECT id, to_char(logged_at, 'HH24:MI') AS time, ml FROM water_logs WHERE logged_at::date = $1 ORDER BY logged_at`, [day]),
@@ -284,7 +307,14 @@ async function dayData(day) {
     query(`SELECT day, to_char(bed_at, 'HH24:MI') AS bed, to_char(wake_at, 'HH24:MI') AS wake, minutes, quality, source FROM sleeps WHERE day = $1`, [day]),
     query('SELECT day, steps, active_kcal, exercise_min, updated_at FROM daily_activity WHERE day = $1', [day]),
     query(`${WORKOUT_SUMMARY} WHERE w.hidden = FALSE AND w.start_at::date = $1 ORDER BY w.start_at`, [day]),
+    query('SELECT training, share FROM day_meta WHERE day = $1', [day]),
   ]);
+  const m = meta.rows[0] || { training: null, share: {} };
+  // 訓練日：手動指定優先，沒指定就看這天有沒有運動
+  const training = m.training === null ? workouts.rows.length > 0 : m.training;
+  const goals = training
+    ? { kcal: settings.kcal_goal, protein: settings.protein_goal, carb: settings.carb_goal, fat: settings.fat_goal }
+    : { kcal: settings.rest_kcal_goal, protein: settings.rest_protein_goal, carb: settings.rest_carb_goal, fat: settings.rest_fat_goal };
   const totals = { kcal: 0, protein: 0, carb: 0, fat: 0 };
   for (const m of meals.rows) for (const k of Object.keys(totals)) totals[k] += m[k] || 0;
   for (const k of Object.keys(totals)) totals[k] = round1(totals[k]);
@@ -302,8 +332,29 @@ async function dayData(day) {
     activity: activity.rows[0] || null,
     workouts: workouts.rows,
     workout_kcal: workoutKcal,
+    training,
+    training_auto: m.training === null,
+    goals,
+    share: m.share || {},
   };
 }
+
+// 這天是不是訓練日（null = 自動）、分享勾選
+router.put('/day/:date/meta', wrap(async (req, res) => {
+  const day = requireDate(req.params.date);
+  const b = req.body || {};
+  const hasTraining = 'training' in b;
+  const training = hasTraining && b.training !== null ? Boolean(b.training) : null;
+  const share = b.share && typeof b.share === 'object' ? JSON.stringify(b.share) : null;
+  await query(
+    `INSERT INTO day_meta (day, training, share) VALUES ($1, $2, COALESCE($3::jsonb, '{}'::jsonb))
+     ON CONFLICT (day) DO UPDATE SET
+       training = CASE WHEN $4 THEN EXCLUDED.training ELSE day_meta.training END,
+       share = CASE WHEN $3::jsonb IS NULL THEN day_meta.share ELSE day_meta.share || $3::jsonb END`,
+    [day, training, share, hasTraining]
+  );
+  res.json({ ok: true });
+}));
 
 router.get('/day/:date', wrap(async (req, res) => res.json(await dayData(requireDate(req.params.date)))));
 
@@ -338,6 +389,18 @@ router.post('/water', wrap(async (req, res) => {
     [at, ml]
   );
   res.json({ id: rows[0].id });
+}));
+
+// 直接設定這天的總飲水量（刪掉當天紀錄，改成一筆）
+router.put('/water/day/:date', wrap(async (req, res) => {
+  const day = requireDate(req.params.date);
+  const ml = Math.round(num(req.body.ml) || 0);
+  if (ml < 0 || ml > 10000) throw httpError(400, '水量不正確');
+  await tx(async (c) => {
+    await c.query('DELETE FROM water_logs WHERE logged_at::date = $1', [day]);
+    if (ml > 0) await c.query(`INSERT INTO water_logs (logged_at, ml) VALUES (($1::date + time '12:00')::timestamptz, $2)`, [day, ml]);
+  });
+  res.json({ ok: true });
 }));
 
 router.delete('/water/:id', wrap(async (req, res) => {
@@ -535,14 +598,16 @@ function workoutFields(b) {
   const minutes = Math.max(1, Math.round(num(b.minutes) || 30));
   const name = String(b.name || '').trim() || '運動';
   const kind = ['strength', 'walk', 'run', 'cycle', 'yoga', 'other'].includes(b.kind) ? b.kind : 'other';
-  return [kind, name, `${date} ${time}`, minutes, num(b.kcal), String(b.note || '').trim() || null];
+  const int = (v) => (num(v) === null ? null : Math.round(num(v)));
+  return [kind, name, `${date} ${time}`, minutes, int(b.kcal), String(b.note || '').trim() || null,
+    int(b.avg_hr), int(b.max_hr), num(b.distance_km)];
 }
 
 router.post('/workouts', wrap(async (req, res) => {
   const f = workoutFields(req.body || {});
   const { rows } = await query(
-    `INSERT INTO workouts (source, kind, name, start_at, end_at, kcal, note)
-     VALUES ('manual', $1, $2, $3::timestamptz, $3::timestamptz + ($4 || ' minutes')::interval, $5, $6) RETURNING id`,
+    `INSERT INTO workouts (source, kind, name, start_at, end_at, kcal, note, avg_hr, max_hr, distance_km)
+     VALUES ('manual', $1, $2, $3::timestamptz, $3::timestamptz + ($4 || ' minutes')::interval, $5, $6, $7, $8, $9) RETURNING id`,
     f
   );
   await matchStrong();
@@ -553,7 +618,7 @@ router.put('/workouts/:id', wrap(async (req, res) => {
   const f = workoutFields(req.body || {});
   await query(
     `UPDATE workouts SET kind = $1, name = $2, start_at = $3::timestamptz, end_at = $3::timestamptz + ($4 || ' minutes')::interval,
-       kcal = $5, note = $6 WHERE id = $7 AND source = 'manual'`,
+       kcal = $5, note = $6, avg_hr = $7, max_hr = $8, distance_km = $9 WHERE id = $10 AND source = 'manual'`,
     [...f, Number(req.params.id)]
   );
   res.json({ ok: true });

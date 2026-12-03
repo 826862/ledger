@@ -19,7 +19,7 @@ export default {
 
     el.innerHTML = `
       <header class="bar">
-        <a class="icon-btn" href="#/body" aria-label="返回">${icon('chev-left', 22)}</a>
+        <a class="icon-btn" href="#/?tab=body" aria-label="返回">${icon('chev-left', 22)}</a>
         <h1>運動資料來源</h1><span class="bar-spacer"></span>
       </header>
       <div class="stack">
@@ -34,6 +34,7 @@ export default {
             <div>${lastOk ? `${mdhm(lastOk.received_at)} · ${esc(Object.entries(lastOk.summary.saved || {}).map(([k, v]) => `${{ workouts: '運動', activity_days: '活動', sleep: '睡眠', weight: '體重' }[k] || k} ${v}`).join('、') || '沒有新資料')}` : '還沒有'}</div>
             ${lastErr ? `<div class="tiny danger">最近一次失敗：${esc(lastErr.error)}（${clock(lastErr.received_at)}）</div>` : ''}
           </div>
+          <div class="tiny muted">Health Auto Export 的自動同步要付費。不想付費的話，運動和睡眠可以在首頁「身體 &amp; 運動」用截圖讀取，步數、體重也可以手動輸入。</div>
           ${src.token_set ? '' : '<div class="notice gold">伺服器還沒設定 FOOD_SYNC_TOKEN，請先到 Render 的 Environment 加上這個環境變數。</div>'}
           <div class="field"><span>接收網址（貼到 Health Auto Export 的 REST API 自動化）</span>
             <div class="copy-row"><input readonly value="${esc(endpoint)}" id="endpoint" aria-label="接收網址">

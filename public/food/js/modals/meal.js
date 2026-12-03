@@ -1,0 +1,322 @@
+// 新增／編輯一餐（底部彈出）
+import { api } from '../api.js';
+import { esc, fmt, icon, toast, showError, busy, panel, compressImage, nowTime, todayStr, FULLNESS } from '../ui.js';
+import { builtinKcal } from '../fooddb.js';
+
+export const CATEGORIES = ['早餐', '早午餐', '午餐', '午晚餐', '晚餐', '宵夜', '零食/飲料', '營養劑'];
+const NUTRI = ['kcal', 'protein', 'carb', 'fat'];
+const basisOf = (unit) => (unit === 'g' || unit === 'ml' ? 100 : 1);
+const r1 = (v) => Math.round(v * 10) / 10;
+const stateLabel = (s) => (s === 'raw' ? '生重' : s === 'cooked' ? '熟重' : '');
+
+export function suggestCategory(time) {
+  const [h, m] = time.split(':').map(Number);
+  const v = h * 60 + m;
+  if (v < 630) return '早餐';
+  if (v < 840) return '午餐';
+  if (v < 1020) return '零食/飲料';
+  if (v < 1260) return '晚餐';
+  return '宵夜';
+}
+
+function fromFood(food, amount, state) {
+  if (!amount) return null;
+  let src = state === 'cooked' ? 'cooked' : 'raw';
+  if (food[`${src}_kcal`] === null) {
+    const other = src === 'raw' ? 'cooked' : 'raw';
+    if (!food.has_state && food[`${other}_kcal`] !== null) src = other; else return null;
+  }
+  const k = amount / basisOf(food.unit);
+  const out = {};
+  for (const n of NUTRI) out[n] = food[`${src}_${n}`] === null ? null : r1(food[`${src}_${n}`] * k);
+  if (out.kcal !== null) out.kcal = Math.round(out.kcal);
+  return out;
+}
+function perBasis(it) {
+  if (it.kcal === null || it.kcal === undefined || !it.amount) return null;
+  const k = basisOf(it.unit) / it.amount;
+  const out = {};
+  for (const n of NUTRI) out[n] = it[n] === null || it[n] === undefined ? null : it[n] * k;
+  return out;
+}
+
+export async function openMealModal({ date, meal = null, onSaved }) {
+  const editing = Boolean(meal);
+  const time0 = date === todayStr() ? nowTime() : '12:30';
+  const st = editing ? {
+    ...meal,
+    items: meal.items.map((it) => ({ ...it, _per: perBasis(it), _perState: it.state })),
+    removedPhotos: [], newPhotos: [],
+  } : {
+    date, time: time0, category: suggestCategory(time0), fullness: null, note: '',
+    items: [], photos: [], removedPhotos: [], newPhotos: [],
+  };
+  if (!CATEGORIES.includes(st.category)) CATEGORIES.push(st.category);
+  let foods = [];
+
+  const { $, close } = panel({
+    title: editing ? '編輯飲食紀錄' : '新增飲食紀錄',
+    right: '<span class="kcal-badge"><span id="m-kcal">0</span> kcal</span>',
+    body: `
+      <div id="m-photos"></div>
+      <div><span class="flabel">餐別分類</span><div class="pills" id="m-cats"></div></div>
+      <div><span class="flabel">飽足感</span><div class="grid4b" id="m-full"></div></div>
+      <label class="soft-row"><span>用餐時間</span><input type="time" id="m-time" value="${st.time}"></label>
+      <div class="quick-box">
+        <div class="qhead"><b>${icon('sparkle', 14)} 常吃項目一鍵加入</b><span>點一下加入下方清單</span></div>
+        <div class="search2">${icon('search', 16)}<input id="m-search" placeholder="輸入第一個字搜尋常吃清單" autocomplete="off" enterkeyhint="done" aria-label="搜尋食物"></div>
+        <div class="ac-list2" id="m-ac" hidden></div>
+        <div class="qpills" id="m-quick"></div>
+      </div>
+      <div>
+        <div class="flabel-row"><span class="flabel">本餐食物細項（生重／熟重與克數）</span>
+          <button type="button" class="txt-link" id="m-addrow">${icon('plus', 14, 2.5)}手動新增</button></div>
+        <div class="stack-s" id="m-items"></div>
+      </div>
+      <div id="m-ai"></div>
+      <div><span class="lbl-sm">備註（選填）</span><input class="in2" id="m-note" value="${esc(st.note || '')}" placeholder="例如：雞腿有點鹹" maxlength="500"></div>
+      ${editing ? `<button type="button" class="rose-btn" id="m-del" style="align-self:flex-start;height:36px">${icon('trash', 14)} 刪除這一餐</button>` : ''}`,
+    foot: '<button type="button" class="foot-btn" id="m-save">保存這餐紀錄（總計 <span id="m-kcal2">0</span> kcal）</button>',
+  });
+
+  // ---------- 照片 ----------
+  function renderPhotos() {
+    const tiles = [
+      ...st.photos.filter((id) => !st.removedPhotos.includes(id)).map((id) => ({ key: `e${id}`, src: `/api/food/photos/${id}` })),
+      ...st.newPhotos.map((p, i) => ({ key: `n${i}`, src: p.url })),
+    ];
+    const input = '<input type="file" accept="image/*" multiple id="m-file" hidden>';
+    if (!tiles.length) {
+      $('#m-photos').innerHTML = `<label class="photo-box"><div class="ph-in"><span class="ph-ic">${icon('camera', 18)}</span>
+        <b>點擊拍照或上傳餐點照片</b><span>分享圖卡會自動顯示照片</span></div>${input}</label>`;
+    } else {
+      $('#m-photos').innerHTML = `<div class="photo-strip">${tiles.map((t, i) => `
+        <div class="photo"><img src="${esc(t.src)}" alt="照片 ${i + 1}">
+          <button type="button" class="photo-x" data-rm="${t.key}" aria-label="移除照片 ${i + 1}">${icon('x', 14, 2.5)}</button></div>`).join('')}
+        ${tiles.length < 6 ? `<label class="photo add">${icon('camera', 20)}<span>加照片</span>${input}</label>` : ''}</div>`;
+    }
+  }
+  $('#m-photos').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rm]'); if (!b) return;
+    e.preventDefault();
+    const k = b.dataset.rm;
+    if (k[0] === 'e') st.removedPhotos.push(Number(k.slice(1)));
+    else { const i = Number(k.slice(1)); URL.revokeObjectURL(st.newPhotos[i].url); st.newPhotos.splice(i, 1); }
+    renderPhotos();
+  });
+  $('#m-photos').addEventListener('change', async (e) => {
+    if (e.target.id !== 'm-file') return;
+    for (const f of [...e.target.files]) {
+      try { const blob = await compressImage(f); st.newPhotos.push({ blob, url: URL.createObjectURL(blob) }); } catch (err) { showError(err); }
+    }
+    renderPhotos();
+  });
+
+  // ---------- 分類、飽足感 ----------
+  function renderPills() {
+    $('#m-cats').innerHTML = CATEGORIES.map((c) => `<button type="button" class="pill2 ${st.category === c ? 'on' : ''}" data-cat="${esc(c)}" aria-pressed="${st.category === c}">${esc(c)}</button>`).join('');
+    $('#m-full').innerHTML = FULLNESS.map((f, i) => `<button type="button" class="${st.fullness === i + 1 ? 'on' : ''}" data-full="${i + 1}" aria-pressed="${st.fullness === i + 1}">${f}</button>`).join('');
+  }
+  $('#m-cats').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { st.category = b.dataset.cat; renderPills(); } });
+  $('#m-full').addEventListener('click', (e) => { const b = e.target.closest('[data-full]'); if (b) { const v = Number(b.dataset.full); st.fullness = st.fullness === v ? null : v; renderPills(); } });
+
+  // ---------- 食物細項 ----------
+  function recalc(it) {
+    if (it._food) {
+      const v = fromFood(it._food, it.amount, it.state);
+      if (v) { Object.assign(it, v, { source: 'food' }); it._per = perBasis(it); it._perState = it.state; return; }
+    }
+    if (it._per && it._perState === it.state && it.amount) {
+      const k = it.amount / basisOf(it.unit);
+      for (const n of NUTRI) it[n] = it._per[n] === null ? null : r1(it._per[n] * k);
+      if (it.kcal !== null) it.kcal = Math.round(it.kcal);
+      return;
+    }
+    const b = it.unit === 'g' ? builtinKcal(it.name, it.state, it.amount) : null;
+    for (const n of NUTRI) it[n] = null;
+    if (b !== null) { it.kcal = b; it.source = 'manual'; it._builtin = true; } else { it.source = null; it._builtin = false; }
+  }
+  const missing = () => st.items.filter((it) => String(it.name || '').trim() && (it.kcal === null || it.kcal === undefined));
+  const total = () => Math.round(st.items.reduce((t, it) => t + (Number(it.kcal) || 0), 0));
+  function renderTotals() {
+    $('#m-kcal').textContent = fmt(total());
+    $('#m-kcal2').textContent = fmt(total());
+    const miss = missing();
+    $('#m-ai').innerHTML = st.items.length ? `<div class="ai-strip"><span>${miss.length ? `${miss.length} 項還沒有熱量` : '要更準可以讓 AI 重算熱量和營養素'}</span>
+      <button type="button" class="mini-btn navy" id="m-aibtn">${icon('sparkle', 13)}${miss.length ? `AI 計算 ${miss.length} 項` : 'AI 重新計算'}</button></div>` : '';
+  }
+  function srcText(it) {
+    if (it.kcal === null || it.kcal === undefined) return '';
+    if (it.source === 'ai') return 'AI 估算';
+    if (it.source === 'food') return '常吃清單';
+    if (it._builtin) return '內建熱量表';
+    return '手動';
+  }
+  function rowHtml(it, i) {
+    const hasKcal = it.kcal !== null && it.kcal !== undefined;
+    return `<div class="frow" data-i="${i}">
+      <div class="frow-top">
+        <input value="${esc(it.name)}" placeholder="輸入食物名稱（例：雞胸肉）" data-f="name" aria-label="食物 ${i + 1}">
+        <button type="button" class="star-btn ${it.pin ? 'on' : ''}" data-pin aria-pressed="${Boolean(it.pin)}">${icon('bookmark', 11)}${it.pin ? '已存常用' : '存常用'}</button>
+        <button type="button" class="icon-ghost" data-del aria-label="刪除 ${esc(it.name)}">${icon('x', 16)}</button>
+      </div>
+      <div class="frow-bot">
+        ${it.unit === 'g' ? `<div class="rc2" role="radiogroup" aria-label="生重或熟重">
+          <button type="button" role="radio" aria-checked="${it.state === 'raw'}" class="${it.state === 'raw' ? 'on' : ''}" data-st="raw">生重</button>
+          <button type="button" role="radio" aria-checked="${it.state === 'cooked'}" class="${it.state === 'cooked' ? 'on' : ''}" data-st="cooked">熟重</button></div>` : `<span class="frow-src">單位：${esc(it.unit)}</span>`}
+        <label class="gbox"><input inputmode="decimal" value="${it.amount ?? ''}" data-f="amount" aria-label="${esc(it.name)} 克數" placeholder="0">${esc(it.unit)}</label>
+        <label class="gbox kc ${hasKcal ? '' : 'empty'}"><input inputmode="numeric" value="${hasKcal ? it.kcal : ''}" data-f="kcal" aria-label="${esc(it.name)} 熱量" placeholder="?">kcal</label>
+      </div>
+      <div class="frow-src" data-src>${srcText(it)}</div>
+    </div>`;
+  }
+  function renderItems() {
+    $('#m-items').innerHTML = st.items.length ? st.items.map(rowHtml).join('') : '<div class="dashed-hint">從上方點常吃食物，或按「手動新增」</div>';
+    renderTotals();
+  }
+  function refreshRow(i) {
+    const it = st.items[i];
+    const row = $(`#m-items .frow[data-i="${i}"]`);
+    const kc = row.querySelector('[data-f="kcal"]');
+    if (document.activeElement !== kc) kc.value = it.kcal ?? '';
+    kc.closest('.gbox').classList.toggle('empty', it.kcal === null || it.kcal === undefined);
+    row.querySelector('[data-src]').textContent = srcText(it);
+    renderTotals();
+  }
+  $('#m-items').addEventListener('input', (e) => {
+    const row = e.target.closest('.frow'); if (!row) return;
+    const i = Number(row.dataset.i); const it = st.items[i]; const f = e.target.dataset.f;
+    if (f === 'name') { it.name = e.target.value; if (it._food && it._food.name !== it.name) it._food = null; if (it.kcal === null || it._builtin) { recalc(it); refreshRow(i); } }
+    if (f === 'amount') { it.amount = e.target.value === '' ? null : Number(e.target.value); recalc(it); refreshRow(i); }
+    if (f === 'kcal') {
+      it.kcal = e.target.value === '' ? null : Number(e.target.value);
+      it.source = it.kcal === null ? null : 'manual'; it._food = null; it._builtin = false;
+      for (const n of ['protein', 'carb', 'fat']) it[n] = null;
+      it._per = perBasis(it); it._perState = it.state;
+      refreshRow(i);
+    }
+  });
+  $('#m-items').addEventListener('click', (e) => {
+    const row = e.target.closest('.frow'); if (!row) return;
+    const i = Number(row.dataset.i); const it = st.items[i];
+    if (e.target.closest('[data-del]')) { st.items.splice(i, 1); renderItems(); return; }
+    if (e.target.closest('[data-pin]')) { it.pin = !it.pin; renderItems(); return; }
+    const sb = e.target.closest('[data-st]');
+    if (sb) { it.state = sb.dataset.st; recalc(it); renderItems(); }
+  });
+
+  function addFood(f) {
+    const it = {
+      name: f.name, unit: f.unit || 'g', amount: f.last_amount,
+      state: (f.unit || 'g') === 'g' ? (f.last_state || (f.cooked_kcal !== null ? 'cooked' : 'raw')) : null,
+      kcal: null, protein: null, carb: null, fat: null, source: null, food_id: f.id, _food: f, pin: f.pinned,
+    };
+    recalc(it);
+    st.items.push(it);
+    renderItems();
+    if (!it.amount) $(`#m-items .frow[data-i="${st.items.length - 1}"] [data-f="amount"]`).focus();
+  }
+  function addBlank(name = '') {
+    st.items.push({ name, unit: 'g', amount: null, state: 'cooked', kcal: null, protein: null, carb: null, fat: null, source: null });
+    renderItems();
+    const row = $(`#m-items .frow[data-i="${st.items.length - 1}"]`);
+    row.querySelector(name ? '[data-f="amount"]' : '[data-f="name"]').focus();
+  }
+  $('#m-addrow').addEventListener('click', () => addBlank());
+
+  function renderQuick() {
+    $('#m-quick').innerHTML = foods.map((f, i) => `<button type="button" class="qpill" data-q="${i}">${f.pinned ? '<span style="color:#F59E0B">★</span>' : ''}${esc(f.name)}${f.last_amount ? ` <span>${f.last_state ? (f.last_state === 'raw' ? '生' : '熟') : ''}${fmt(f.last_amount)}${esc(f.unit)}</span>` : ''}</button>`).join('')
+      || '<span class="tiny muted">還沒有常吃食物，輸入過的食物會自動記住</span>';
+  }
+  $('#m-quick').addEventListener('click', (e) => { const b = e.target.closest('[data-q]'); if (b) addFood(foods[Number(b.dataset.q)]); });
+
+  // 搜尋（模糊比對）
+  const search = $('#m-search');
+  const ac = $('#m-ac');
+  let acFoods = [];
+  let timer;
+  search.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = search.value.trim();
+    if (!q) { ac.hidden = true; return; }
+    timer = setTimeout(async () => {
+      try {
+        acFoods = await api.get(`/foods?q=${encodeURIComponent(q)}&limit=8`);
+        if (search.value.trim() !== q) return;
+        const exact = acFoods.some((f) => f.name === q);
+        ac.innerHTML = acFoods.map((f, i) => `<button type="button" class="ac-opt" data-k="${i}"><span>${esc(f.name)}</span>
+            <span class="tiny muted">${f.last_amount ? `上次 ${f.last_state ? stateLabel(f.last_state) : ''} ${fmt(f.last_amount)}${esc(f.unit)}` : ''}</span></button>`).join('')
+          + (exact ? '' : `<button type="button" class="ac-opt new" data-new>${icon('plus', 14)}新增「${esc(q)}」</button>`);
+        ac.hidden = false;
+      } catch (err) { showError(err); }
+    }, 150);
+  });
+  search.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const q = search.value.trim(); if (!q) return;
+    const f = acFoods.find((x) => x.name === q);
+    if (f) addFood(f); else addBlank(q);
+    search.value = ''; ac.hidden = true;
+  });
+  ac.addEventListener('click', (e) => {
+    const o = e.target.closest('[data-k]');
+    if (o) addFood(acFoods[Number(o.dataset.k)]);
+    else if (e.target.closest('[data-new]')) addBlank(search.value.trim());
+    else return;
+    search.value = ''; ac.hidden = true;
+  });
+
+  // ---------- AI ----------
+  $('#m-ai').addEventListener('click', (e) => {
+    const btn = e.target.closest('#m-aibtn'); if (!btn) return;
+    busy(btn, async () => {
+      let targets = missing();
+      if (!targets.length) targets = st.items.filter((it) => String(it.name || '').trim());
+      try {
+        const r = await api.post('/ai/estimate', {
+          category: st.category,
+          items: targets.map((it) => ({ name: it.name, amount: it.amount, unit: it.unit, state: it.state })),
+        });
+        targets.forEach((it, i) => { Object.assign(it, r.items[i], { source: 'ai' }); it._food = null; it._builtin = false; it._per = perBasis(it); it._perState = it.state; });
+        renderItems();
+        toast(`已計算 ${targets.length} 項`);
+      } catch (err) { showError(err); }
+    }, '計算中…');
+  });
+
+  // ---------- 儲存／刪除 ----------
+  $('#m-save').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    try {
+      const items = st.items.filter((it) => String(it.name || '').trim());
+      const body = {
+        date: st.date, time: $('#m-time').value || '12:00', category: st.category, title: st.title || null,
+        fullness: st.fullness, rating: st.rating ?? null, with_drink: Boolean(st.with_drink), with_alcohol: Boolean(st.with_alcohol),
+        note: $('#m-note').value, totals_manual: false,
+        items: items.map((it) => ({
+          name: it.name.trim(), amount: it.amount, unit: it.unit, state: it.state,
+          kcal: it.kcal, protein: it.protein, carb: it.carb, fat: it.fat, source: it.source, food_id: it.food_id,
+        })),
+      };
+      const saved = editing ? await api.put(`/meals/${meal.id}`, body) : await api.post('/meals', body);
+      for (const id of st.removedPhotos) await api.del(`/photos/${id}`);
+      for (const p of st.newPhotos) await api.upload(`/meals/${saved.id}/photos`, p.blob, 'image/jpeg');
+      for (const it of items) {
+        const was = it._food ? Boolean(it._food.pinned) : false;
+        if (Boolean(it.pin) !== was) await api.post('/foods/pin', { name: it.name.trim(), pinned: Boolean(it.pin) });
+      }
+      toast('已保存');
+      close();
+      if (onSaved) onSaved(saved);
+    } catch (err) { showError(err); }
+  }, '保存中…'));
+
+  const del = $('#m-del');
+  if (del) del.addEventListener('click', async () => {
+    if (!confirm('確定要刪除這一餐嗎？照片也會一起刪除。')) return;
+    try { await api.del(`/meals/${meal.id}`); toast('已刪除'); close(); if (onSaved) onSaved(null); } catch (err) { showError(err); }
+  });
+
+  renderPhotos(); renderPills(); renderItems();
+  try { foods = await api.get('/foods?limit=40'); renderQuick(); } catch (err) { showError(err); }
+}

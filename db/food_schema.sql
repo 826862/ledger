@@ -174,6 +174,13 @@ CREATE TABLE IF NOT EXISTS strong_sets (
 );
 CREATE INDEX IF NOT EXISTS strong_sets_exercise_idx ON strong_sets (exercise);
 
+-- 每一天的設定：是不是訓練日（NULL = 依有沒有運動自動判斷）、分享圖卡要放哪些內容
+CREATE TABLE IF NOT EXISTS day_meta (
+  day       DATE    PRIMARY KEY,
+  training  BOOLEAN,
+  share     JSONB   NOT NULL DEFAULT '{}'
+);
+
 -- Apple 健康同步紀錄（最近幾次收到什麼，方便除錯）
 CREATE TABLE IF NOT EXISTS health_sync_log (
   id          SERIAL PRIMARY KEY,

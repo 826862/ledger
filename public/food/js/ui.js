@@ -187,3 +187,36 @@ export function ring(size, stroke, ratio, color, track = '#F1ECE4', label = '') 
     <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round"
       stroke-dasharray="${(c * v).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/></svg>`;
 }
+
+// ---------- Mealligram 風格的彈出視窗 ----------
+// 底部滑出（預設）或置中（center: true）。回傳 { dlg, $, close }
+export function panel({ title = '', right = '', body = '', foot = '', center = false, onClose } = {}) {
+  const dlg = document.createElement('dialog');
+  dlg.className = `panel${center ? ' center' : ''}`;
+  dlg.innerHTML = `
+    <div class="panel-inner">
+      <div class="panel-head">
+        ${center ? '' : `<button type="button" class="x-btn" data-close aria-label="關閉">${icon('x', 16, 2.5)}</button>`}
+        <h3>${title}</h3>
+        ${center ? `<button type="button" class="x-btn" data-close aria-label="關閉">${icon('x', 16, 2.5)}</button>` : `<div class="panel-right">${right || '<span style="width:32px;display:inline-block"></span>'}</div>`}
+      </div>
+      <div class="panel-body">${body}</div>
+      ${foot ? `<div class="panel-foot">${foot}</div>` : ''}
+    </div>`;
+  document.body.appendChild(dlg);
+  const close = () => { if (dlg.open) dlg.close(); };
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+  dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
+  // 換頁（包含 iPhone 往回滑）時自動關掉
+  window.addEventListener('hashchange', close, { once: true });
+  dlg.addEventListener('close', () => { window.removeEventListener('hashchange', close); dlg.remove(); if (onClose) onClose(); });
+  dlg.showModal();
+  // 不要一打開就跳出鍵盤
+  if (document.activeElement && dlg.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') document.activeElement.blur();
+  return { dlg, $: (s) => dlg.querySelector(s), $$: (s) => [...dlg.querySelectorAll(s)], close };
+}
+
+export function zhDate(s) {
+  const [y, m, d] = s.split('-').map(Number);
+  return `${y}年 ${String(m).padStart(2, '0')}月 ${String(d).padStart(2, '0')}日 週${WEEKDAYS[parseDate(s).getDay()]}`;
+}

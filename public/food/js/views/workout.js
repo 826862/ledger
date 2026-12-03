@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { esc, fmt, icon, md, toast, showError, KIND_ICON } from '../ui.js';
+import { openWorkoutModal } from '../modals/workout.js';
 
 const SOURCE = { apple_health: 'Apple Watch', manual: '手動新增', strong: 'Strong' };
 
@@ -21,9 +22,11 @@ export default {
 
     el.innerHTML = `
       <header class="bar">
-        <a class="icon-btn" href="#/body?d=${w.date}" aria-label="返回">${icon('chev-left', 22)}</a>
+        <a class="icon-btn" href="#/?d=${w.date}&tab=body" aria-label="返回">${icon('chev-left', 22)}</a>
         <h1 class="muted-title">${md(w.date)}</h1>
-        <button type="button" class="icon-btn" id="del" aria-label="刪除這筆運動">${icon('trash', 18)}</button>
+        <span style="display:inline-flex">
+          ${w.source === 'manual' ? `<button type="button" class="icon-btn" id="edit" aria-label="編輯這筆運動">${icon('pen', 18)}</button>` : ''}
+          <button type="button" class="icon-btn" id="del" aria-label="刪除這筆運動">${icon('trash', 18)}</button></span>
       </header>
       <div class="stack">
         <section class="card dark stack">
@@ -58,16 +61,19 @@ export default {
                 <span>${x.reps !== null ? `<b>${fmt(x.reps)}</b> <small>次</small>` : x.seconds !== null ? `<b>${fmt(x.seconds)}</b> <small>秒</small>` : '–'}</span>
                 <span>${x.pr ? '<span class="pr">PR</span>' : ''}</span></div>`).join('')}
             </div>
-          </section>`).join('') : `<div class="card tiny muted">這筆運動沒有 Strong 菜單。重訓的話，到「運動資料來源」匯入 Strong 的 CSV，時間重疊的訓練會自動對上。<br><a href="#/sources">前往運動資料來源</a></div>`}
+          </section>`).join('') : `<div class="card tiny muted">這筆運動沒有 Strong 菜單。每組的重量次數，到「運動資料來源」匯入 Strong 的 CSV，時間重疊的訓練會自動對上。<br><a href="#/sources">前往運動資料來源</a></div>`}
 
+        ${!st && w.note ? `<section class="stack-s"><div class="label">課表內容</div><p class="card small" style="white-space:pre-line;line-height:1.7">${esc(w.note)}</p></section>` : ''}
         ${st && st.note ? `<section class="stack-s"><div class="label">Strong 訓練備註</div><p class="card small">${esc(st.note)}</p></section>` : ''}
-        ${w.note ? `<section class="stack-s"><div class="label">備註</div><p class="card small">${esc(w.note)}</p></section>` : ''}
+        ${st && w.note ? `<section class="stack-s"><div class="label">課表內容</div><p class="card small" style="white-space:pre-line;line-height:1.7">${esc(w.note)}</p></section>` : ''}
       </div>`;
 
+    const edit = el.querySelector('#edit');
+    if (edit) edit.addEventListener('click', () => openWorkoutModal({ date: w.date, workout: w, onSaved: () => this.render(el, params, query, alive) }));
     el.querySelector('#del').addEventListener('click', async () => {
       const msg = w.source === 'apple_health' ? '要隱藏這筆 Apple 健康的運動嗎？（刪除後同步不會再出現）' : '確定要刪除這筆運動嗎？';
       if (!confirm(msg)) return;
-      try { await api.del(`/workouts/${w.id}`); toast('已刪除'); location.hash = `#/body?d=${w.date}`; } catch (err) { showError(err); }
+      try { await api.del(`/workouts/${w.id}`); toast('已刪除'); location.hash = `#/?d=${w.date}&tab=body`; } catch (err) { showError(err); }
     });
   },
 };

@@ -51,8 +51,17 @@ const DEFAULT_SETTINGS = {
   steps_goal: 8000,
   sleep_goal_min: 420,
   fast_hours: 16,
+  // 休息日的目標（上面四個是訓練日的目標）
+  rest_kcal_goal: 1500,
+  rest_protein_goal: 90,
+  rest_carb_goal: 150,
+  rest_fat_goal: 50,
   add_exercise_kcal: false, // 運動消耗要不要加回今天可以吃的熱量
-  share_sections: { fast: true, food: true, water: true, body: false, sleep: false, exercise: true, steps: true },
+  share_sections: { fast: true, food: true, water: true, body: true, weight: true, sleep: false, exercise: true, steps: true },
+  workout_templates: [
+    { title: '下肢訓練', kind: 'strength', minutes: 55, details: '槓鈴深蹲 40kg x 10 x 4組\n羅馬尼亞硬舉 35kg x 10 x 4組\n腿推舉 80kg x 12 x 4組' },
+    { title: '背部訓練', kind: 'strength', minutes: 55, details: '滑輪下拉 35kg x 12 x 4組\n坐姿划船 30kg x 12 x 4組\n單臂啞鈴划船 12kg x 10 x 4組' },
+  ],
   share_layout: 'long',
   merge_overlap: 0.5, // Strong 和 Watch 的訓練時間重疊多少算同一筆
   strong_unit: 'kg',
