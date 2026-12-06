@@ -161,8 +161,8 @@ export default {
     };
     // 時間軸上的時間：完成的用結束時間；進行中的用開始時間（從前一天延續到今天的放最上面）
     const fastEntries = [];
-    if (fd) fastEntries.push({ t: clock(new Date(fd.end_at)), html: fastItem(fd) });
-    if (fa) fastEntries.push({ t: faStart < dayStart ? '00:00' : clock(faStart), html: fastItem(fa) });
+    if (fd) fastEntries.push({ t: '', html: fastItem(fd) }); // 這天完成的斷食固定放第一項
+    if (fa) fastEntries.push({ t: faStart < dayStart ? '00:000' : `${clock(faStart)}2`, html: fastItem(fa) }); // 同一分鐘：先吃完，再開始斷食
 
     // ---------- 餐點 ----------
     const mealCard = (m) => `
@@ -190,7 +190,7 @@ export default {
       ${goalCard}
       <div class="sec-head"><div style="display:flex;align-items:center;gap:8px"><h2>${day === todayStr() ? '今日' : ''}飲食紀錄</h2><span class="count-pill">${d.meals.length} 餐</span></div>
         <span class="total-kcal">當日總熱量：<b>${fmt(eaten)}</b> kcal</span></div>
-      ${d.meals.length || fastEntries.length ? `<div class="stack-s" style="gap:12px">${[...d.meals.map((m) => ({ t: m.time, html: mealCard(m) })), ...fastEntries]
+      ${d.meals.length || fastEntries.length ? `<div class="stack-s" style="gap:12px">${[...d.meals.map((m) => ({ t: `${m.time.slice(0, 5)}1`, html: mealCard(m) })), ...fastEntries]
         .sort((a, b) => a.t.localeCompare(b.t)).map((e) => e.html).join('')}</div>` : `
         <div class="empty2"><span class="e-ic">${icon('utensils', 20)}</span><b>尚無飲食紀錄</b><span class="meta-xs" style="font-size:12px">點右下角「＋」新增這天的餐點</span></div>`}
       <div class="fast-start-row">
