@@ -896,3 +896,10 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .ms-prev figure { margin: 0; display: flex; flex-direction: column; gap: 3px; }
 .ms-prev img { width: 100%; max-height: 220px; object-fit: cover; object-position: top; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
 .ms-prev figcaption { font-size: 11px; color: var(--muted); font-weight: 700; text-align: center; }
+
+/* 週曆：兩側箭頭換週、中間可以左右滑 */
+.week-wrap { display: grid; grid-template-columns: 22px minmax(0, 1fr) 22px; align-items: center; gap: 2px; }
+.wk-arrow { height: 56px; display: grid; place-items: center; color: var(--faint); border-radius: 10px; }
+.wk-arrow:active { background: var(--soft); }
+.week-swipe { overflow: hidden; touch-action: pan-y; }
+.week-swipe .week2 { will-change: transform; }

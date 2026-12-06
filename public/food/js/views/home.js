@@ -49,18 +49,22 @@ export default {
     const head = `
       <header class="home-head">
         <div class="head-row">
-          <div class="grp"><a class="round-btn" href="${href(addDays(day, -7))}" aria-label="上一週">${icon('chev-left', 16, 2.5)}</a></div>
           <a class="month-label" href="#/calendar?m=${day.slice(0, 7)}" aria-label="打開月曆">${yy}年 ${String(mm).padStart(2, '0')}月 ${icon('calendar', 14)}</a>
           <div class="grp">
             ${day !== todayStr() ? `<a class="today-chip" href="${href(todayStr())}" style="display:inline-flex;align-items:center">今天</a>` : ''}
-            <a class="round-btn" href="${href(addDays(day, 7))}" aria-label="下一週">${icon('chev-right', 16, 2.5)}</a>
             <a class="round-btn" href="#/settings" aria-label="設定">${icon('sliders', 18)}</a>
           </div>
         </div>
-        <nav class="week2" aria-label="這一週">
-          ${week.map((w, i) => `<a href="${href(w.date)}" class="${w.date === day ? 'on' : ''} ${w.date === todayStr() ? 'today' : ''}" ${w.date === day ? 'aria-current="date"' : ''}>
-            <span>週${WD[(i + 1) % 7]}</span><b>${Number(w.date.slice(8))}</b><i class="${w.meals ? 'dot' : ''}"></i></a>`).join('')}
-        </nav>
+        <div class="week-wrap">
+          <a class="wk-arrow" href="${href(addDays(day, -7))}" aria-label="上一週">${icon('chev-left', 16, 2.5)}</a>
+          <div class="week-swipe" id="week-swipe">
+            <nav class="week2" aria-label="這一週（左右滑動換週）">
+              ${week.map((w, i) => `<a href="${href(w.date)}" class="${w.date === day ? 'on' : ''} ${w.date === todayStr() ? 'today' : ''}" ${w.date === day ? 'aria-current="date"' : ''}>
+                <span>週${WD[(i + 1) % 7]}</span><b>${Number(w.date.slice(8))}</b><i class="${w.meals ? 'dot' : ''}"></i></a>`).join('')}
+            </nav>
+          </div>
+          <a class="wk-arrow" href="${href(addDays(day, 7))}" aria-label="下一週">${icon('chev-right', 16, 2.5)}</a>
+        </div>
         <nav class="tabs2" aria-label="切換">
           <a href="${href(day, 'food')}" class="${tab === 'food' ? 'on' : ''}" ${tab === 'food' ? 'aria-current="page"' : ''}>飲食</a>
           <a href="${href(day, 'body')}" class="${tab === 'body' ? 'on' : ''}" ${tab === 'body' ? 'aria-current="page"' : ''}>身體 &amp; 運動</a>
@@ -291,6 +295,32 @@ export default {
     };
     el.addEventListener('click', onClick);
     el.addEventListener('change', onChange);
+    // 週曆左右滑動：往左滑看下一週、往右滑看上一週（同一個星期幾）
+    const sw = el.querySelector('#week-swipe');
+    if (sw) {
+      const strip = sw.firstElementChild;
+      let x0 = null; let y0 = 0; let dx = 0; let horiz = null;
+      sw.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; horiz = null; strip.style.transition = 'none'; }, { passive: true });
+      sw.addEventListener('touchmove', (e) => {
+        if (x0 === null) return;
+        dx = e.touches[0].clientX - x0; const dy = e.touches[0].clientY - y0;
+        if (horiz === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) horiz = Math.abs(dx) > Math.abs(dy);
+        if (horiz) { e.preventDefault(); strip.style.transform = `translateX(${dx}px)`; strip.style.opacity = String(Math.max(0.35, 1 - Math.abs(dx) / 300)); }
+      }, { passive: false });
+      const end = () => {
+        if (x0 === null) return;
+        x0 = null;
+        strip.style.transition = 'transform .2s ease, opacity .2s ease';
+        if (horiz && Math.abs(dx) > 50) {
+          strip.style.transform = `translateX(${dx < 0 ? -110 : 110}%)`; strip.style.opacity = '0';
+          setTimeout(() => { location.hash = href(addDays(day, dx < 0 ? 7 : -7)); }, 160);
+        } else { strip.style.transform = ''; strip.style.opacity = ''; }
+      };
+      sw.addEventListener('touchend', end);
+      sw.addEventListener('touchcancel', end);
+      // 滑動時不要觸發點日期
+      sw.addEventListener('click', (e) => { if (horiz && Math.abs(dx) > 8) { e.preventDefault(); e.stopPropagation(); } }, true);
+    }
     // render 會重新呼叫，舊的 listener 要拿掉
     const cleanup = () => { el.removeEventListener('click', onClick); el.removeEventListener('change', onChange); window.removeEventListener('hashchange', cleanup); };
     window.addEventListener('hashchange', cleanup);
