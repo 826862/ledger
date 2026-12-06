@@ -1,5 +1,6 @@
 // 分享給教練：依卡片上的勾選產生圖卡（只顯示全天總熱量）＋文字摘要
-import { esc, fmt, icon, toast, showError, panel, zhDate, hm, mdhm, FULLNESS, SLEEP_QUALITY } from '../ui.js';
+import { esc, fmt, icon, toast, showError, panel, zhDate, hm, mdhm, FULLNESS, SLEEP_QUALITY, addDays, weekday, busy } from '../ui.js';
+import { api } from '../api.js';
 import { typeLabel } from './workout.js';
 
 const C = { navy: '#232946', ink: '#1E2438', muted: '#64748B', faint: '#94A3B8', soft: '#F6F7FB', line: '#F1F5F9' };
@@ -131,21 +132,19 @@ async function inlineImg(img) {
   }
 }
 
-export async function openShare(d, on) {
-  const p = pick(d, on);
-  const empty = !p.meals.length && !p.workouts.length && p.weight === null && p.water === null && !p.fast && !p.sleep && p.steps === null;
-  if (empty) { toast('沒有勾選任何項目', { error: true }); return; }
-  const { $, close } = panel({
-    title: '分享圖卡預覽',
-    body: '<div class="tiny muted" style="margin-top:-6px">預覽沒問題就按「分享／儲存圖片」，iPhone 的分享選單裡可以選「儲存影像」</div><div class="share-preview" style="margin:0 -16px -16px" id="sh-prev"><div class="spinner"><i></i>正在排版圖卡…</div></div>',
-    foot: `<div class="two-btn"><button type="button" class="ghost-btn" id="sh-copy" style="color:var(--navy)">${icon('copy', 14)} 複製文字摘要</button>
-      <button type="button" class="navy-btn" id="sh-go" disabled>${icon('share', 14)} 分享／儲存圖片</button></div>`,
-  });
+// 這天的勾選：手動勾過的照手動的，沒動過就用預設（飲食紀錄、飲水、運動打勾，其他不勾）
+export function onFor(d) {
+  const share = d.share || {};
+  return (k) => (k in share ? Boolean(share[k]) : k === 'water' || k.startsWith('meal:') || k.startsWith('workout:'));
+}
+const isEmpty = (p) => !p.meals.length && !p.workouts.length && p.weight === null && p.water === null && !p.fast && !p.sleep && p.steps === null;
+
+// 一天 → 一張 PNG 圖卡
+async function renderCard(d, p) {
   const host = document.createElement('div');
   host.className = 'render-host';
   host.innerHTML = cardHtml(d, p);
   document.body.appendChild(host);
-  let file = null;
   try {
     const lib = await loadLib();
     const node = host.firstElementChild;
@@ -155,15 +154,123 @@ export async function openShare(d, on) {
     // Safari 第一次畫常常漏掉圖片，先空跑一次
     if (/iP(hone|ad|od)|Safari/.test(navigator.userAgent) && !/Chrome|Android/.test(navigator.userAgent)) await lib.toBlob(node, opts).catch(() => null);
     const blob = await lib.toBlob(node, opts);
-    file = new File([blob], `飲食運動紀錄_${d.date}.png`, { type: 'image/png' });
-    const url = URL.createObjectURL(blob);
-    $('#sh-prev').innerHTML = `<img src="${url}" alt="分享圖卡">`;
+    return new File([blob], `飲食運動紀錄_${d.date}.png`, { type: 'image/png' });
+  } finally {
+    host.remove();
+  }
+}
+
+async function shareFiles(files) {
+  try {
+    if (navigator.canShare && navigator.canShare({ files })) await navigator.share({ files });
+    else {
+      for (const f of files) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(f); a.download = f.name;
+        document.body.appendChild(a); a.click(); a.remove();
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      toast(`已下載 ${files.length} 張圖片`);
+    }
+  } catch (err) { if (err.name !== 'AbortError') showError(err); }
+}
+
+// 選多天一起分享：一天一張圖，一次傳出去
+export function openMultiShare(endDay) {
+  const days = Array.from({ length: 14 }, (_, i) => addDays(endDay, -i));
+  const md = (ds) => `${Number(ds.slice(5, 7))}/${Number(ds.slice(8))}`;
+  const { $, close } = panel({
+    title: '選多天一起分享',
+    body: `
+      <div class="tiny muted" style="margin-top:-6px">一天一張圖卡，每天分享的內容照那天卡片上的勾選</div>
+      <div class="ms-quick">
+        <button type="button" class="qpill" data-last="3">最近 3 天</button>
+        <button type="button" class="qpill" data-last="7">最近 7 天</button>
+        <button type="button" class="qpill" data-last="0">全部取消</button>
+      </div>
+      <div class="ms-list" id="ms-list"><div class="spinner"><i></i>讀取中…</div></div>
+      <div class="ms-prev" id="ms-prev" hidden></div>`,
+    foot: `<button type="button" class="foot-btn" id="ms-go" disabled>選好日期</button>`,
+  });
+  const go = $('#ms-go');
+  let info = {}; let files = [];
+  const sel = new Set([endDay]);
+  const selected = () => days.filter((ds) => sel.has(ds) && info[ds] && info[ds].has).reverse(); // 由舊到新
+  const refresh = () => {
+    $('#ms-list').innerHTML = days.map((ds) => {
+      const x = info[ds] || {};
+      return `<label class="ms-row ${x.has ? '' : 'off'}"><input type="checkbox" class="ck" data-day="${ds}" ${sel.has(ds) && x.has ? 'checked' : ''} ${x.has ? '' : 'disabled'}>
+        <span class="ms-date">${md(ds)}<small>週${weekday(ds)}</small></span>
+        <span class="ms-meta">${x.has ? `${x.meals ? `${x.meals} 餐・${fmt(x.kcal)} kcal` : '沒有飲食紀錄'}${x.workouts ? `・運動 ${x.workouts}` : ''}` : '沒有紀錄'}</span></label>`;
+    }).join('');
+    const n = selected().length;
+    files = [];
+    $('#ms-prev').hidden = true;
+    go.disabled = !n;
+    go.textContent = n ? `產生 ${n} 張圖卡` : '選好日期';
+  };
+  (async () => {
+    try {
+      const rows = await api.get(`/days?from=${days[days.length - 1]}&to=${endDay}`);
+      info = Object.fromEntries(rows.map((r) => [r.date, { ...r, has: Boolean(r.meals || r.workouts || r.kg || r.water) }]));
+      refresh();
+    } catch (err) { showError(err); }
+  })();
+  $('#ms-list').addEventListener('change', (e) => {
+    const ds = e.target.dataset.day; if (!ds) return;
+    if (e.target.checked) sel.add(ds); else sel.delete(ds);
+    refresh();
+  });
+  $('.ms-quick').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-last]'); if (!b) return;
+    sel.clear();
+    days.slice(0, Number(b.dataset.last)).forEach((ds) => sel.add(ds));
+    refresh();
+  });
+  go.addEventListener('click', async () => {
+    if (files.length) { await shareFiles(files); return; }
+    const list = selected();
+    const prev = $('#ms-prev');
+    prev.hidden = false; prev.innerHTML = '';
+    let done = 0;
+    await busy(go, async () => {
+      for (const ds of list) {
+        go.textContent = `正在產生 ${done + 1}／${list.length}…`;
+        try {
+          const d = await api.get(`/day/${ds}`);
+          const p = pick(d, onFor(d));
+          if (isEmpty(p)) continue;
+          const f = await renderCard(d, p);
+          files.push(f);
+          prev.insertAdjacentHTML('beforeend', `<figure><img src="${URL.createObjectURL(f)}" alt="${md(ds)} 圖卡"><figcaption>${md(ds)}</figcaption></figure>`);
+        } catch (err) { showError(err); }
+        done += 1;
+      }
+    }, '產生中…');
+    go.textContent = files.length ? `一次分享 ${files.length} 張圖` : '沒有可以分享的內容';
+    go.disabled = !files.length;
+    if (files.length) prev.scrollIntoView({ block: 'nearest' });
+  });
+  return close;
+}
+
+export async function openShare(d, on) {
+  const p = pick(d, on);
+  if (isEmpty(p)) { toast('沒有勾選任何項目', { error: true }); return; }
+  const { $, close } = panel({
+    title: '分享圖卡預覽',
+    body: '<div class="tiny muted" style="margin-top:-6px">預覽沒問題就按「分享／儲存圖片」，iPhone 的分享選單裡可以選「儲存影像」</div><button type="button" class="txt-link navy" id="sh-multi" style="align-self:flex-start">選多天一起分享 ›</button><div class="share-preview" style="margin:0 -16px -16px" id="sh-prev"><div class="spinner"><i></i>正在排版圖卡…</div></div>',
+    foot: `<div class="two-btn"><button type="button" class="ghost-btn" id="sh-copy" style="color:var(--navy)">${icon('copy', 14)} 複製文字摘要</button>
+      <button type="button" class="navy-btn" id="sh-go" disabled>${icon('share', 14)} 分享／儲存圖片</button></div>`,
+  });
+  let file = null;
+  try {
+    file = await renderCard(d, p);
+    $('#sh-prev').innerHTML = `<img src="${URL.createObjectURL(file)}" alt="分享圖卡">`;
     $('#sh-go').disabled = false;
   } catch (err) {
     $('#sh-prev').innerHTML = `<div class="spinner">${esc(err.message || '圖卡產生失敗')}</div>`;
     showError(err);
-  } finally {
-    host.remove();
   }
   $('#sh-copy').addEventListener('click', async () => {
     const text = textSummary(d, p);
@@ -173,17 +280,7 @@ export async function openShare(d, on) {
     $('#sh-copy').innerHTML = `${icon('check', 14)} 已複製文字`;
     setTimeout(() => { const b = $('#sh-copy'); if (b) b.innerHTML = `${icon('copy', 14)} 複製文字摘要`; }, 2000);
   });
-  $('#sh-go').addEventListener('click', async () => {
-    if (!file) return;
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
-      else {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(file); a.download = file.name;
-        document.body.appendChild(a); a.click(); a.remove();
-        toast('已下載圖片');
-      }
-    } catch (err) { if (err.name !== 'AbortError') showError(err); }
-  });
+  $('#sh-go').addEventListener('click', () => { if (file) shareFiles([file]); });
+  $('#sh-multi').addEventListener('click', () => { close(); setTimeout(() => openMultiShare(d.date), 50); });
   return close;
 }

@@ -7,7 +7,7 @@ import {
 import { openMealModal, lacksMacros, fillMacros } from '../modals/meal.js';
 import { openWorkoutModal, typeLabel } from '../modals/workout.js';
 import { openWeight, openWater, openSleep, openSteps, openFast, openQuickMenu, openDayGoal } from '../modals/small.js';
-import { openShare } from '../modals/share.js';
+import { openShare, openMultiShare } from '../modals/share.js';
 import { openNutrition } from '../modals/nutrition.js';
 import { openReview } from '../modals/review.js';
 
@@ -36,8 +36,11 @@ export default {
     el.classList.add('home');
     const s = d.settings;
     const share = { ...d.share };
-    const defaults = { weight: s.share_sections.weight !== false, water: s.share_sections.water !== false, fast: s.share_sections.fast !== false, sleep: Boolean(s.share_sections.sleep), steps: s.share_sections.steps !== false };
-    const on = (k) => (k in share ? Boolean(share[k]) : (k in defaults ? defaults[k] : true));
+    // 分享預設：飲食紀錄、飲水、運動（含重訓課表）打勾，其他（體重、斷食、睡眠、步數）不勾；這天手動勾過的照手動的
+    const on = (k) => {
+      if (k in share) return Boolean(share[k]);
+      return k === 'water' || k.startsWith('meal:') || k.startsWith('workout:');
+    };
     const ck = (k, label) => `<span class="ck-wrap"><input type="checkbox" class="ck" data-share="${esc(k)}" ${on(k) ? 'checked' : ''} aria-label="分享：${esc(label)}"></span>`;
     const href = (dd, tb = tab) => `#/?d=${dd}${tb === 'body' ? '&tab=body' : ''}`;
     const [yy, mm] = day.split('-').map(Number);
@@ -259,6 +262,7 @@ export default {
         ${tab === 'food' ? foodTab : bodyTab}
         <div class="share-bar">
           <button type="button" class="share-main" id="share-btn">${icon('share', 16)} 分享給教練（產生勾選項目圖卡）</button>
+          <button type="button" class="share-multi" id="share-multi">${icon('copy', 14)} 選多天一起分享</button>
           <p class="center-note">先勾選卡片右上角的方框，圖卡只顯示照片、食物克數和全天總熱量</p>
         </div>
       </div>
@@ -299,6 +303,7 @@ export default {
       if (act) { actions[act.dataset.act](); return; }
       if (t.closest('#fab')) { openQuickMenu({ date: day, actions: { ...actions, fast: toggleFast }, fastActive: Boolean(faAll) }); return; }
       if (t.closest('#share-btn')) { openShare(d, on); return; }
+      if (t.closest('#share-multi')) { openMultiShare(day); return; }
       const fm = t.closest('[data-fillmac]');
       if (fm) {
         const list = fm.dataset.fillmac === 'all' ? d.meals.filter(lacksMacros) : d.meals.filter((x) => x.id === Number(fm.dataset.fillmac));
