@@ -28,6 +28,9 @@ export default {
     const today = todayStr();
     const filter = ['expense', 'income', 'transfer'].includes(query.f) ? query.f : 'all';
     const all = txns.filter((t) => t.affects_balance && t.txn_date <= today);
+    // 自己記的未來日期交易（不含分期、訂閱）：列在上面，免得以為沒存進去
+    const future = txns.filter((t) => t.affects_balance && t.txn_date > today && !t.installment_id && !t.subscription_id)
+      .sort((a, b) => a.txn_date.localeCompare(b.txn_date));
     const visible = filter === 'all' ? all : all.filter((t) => (filter === 'transfer' ? ['transfer', 'adjustment'].includes(t.type) : t.type === filter));
     const byId = new Map(visible.map((t) => [t.id, t]));
     let selecting = query.select === '1';
@@ -63,6 +66,10 @@ export default {
         </div>
         <div class="chips">${[['all', '全部'], ['expense', '支出'], ['income', '收入'], ['transfer', '轉帳']].map(([k, l]) =>
           `<a class="chip" href="#/transactions?month=${month}${k === 'all' ? '' : `&f=${k}`}" aria-pressed="${filter === k}" style="display:inline-flex;align-items:center">${l}</a>`).join('')}</div>`}
+        ${!selecting && future.length ? `<div class="panel stack" style="gap:6px;padding:10px 12px;border:1px dashed var(--line, #ddd)">
+          <span class="small" style="font-weight:700">未來日期（${future.length} 筆，還沒算進餘額）</span>
+          <span class="muted small">日期選錯的話，點進去改日期就好</span>
+          <div class="list">${future.map((t) => `<div class="list-date">${dateLabel(t.txn_date)}</div>${txnRow(t)}`).join('')}</div></div>` : ''}
         ${visible.length ? `<div class="list" id="list">${groups.map((g) => `<div class="list-date">${dateLabel(g.date)}</div>${g.items.map(row).join('')}`).join('')}</div>`
           : `<div class="panel empty">${filter === 'all' ? '這個月沒有交易' : '這個月沒有這類交易'}</div>`}
         ${!selecting && visible.length ? '<span class="muted small" style="text-align:center">往左滑可以刪除單筆；按「選取」可以一次刪除多筆</span>' : ''}

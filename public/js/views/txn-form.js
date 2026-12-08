@@ -186,7 +186,8 @@ export default {
       return `<div class="detail-row" data-i="${i}">
         <div class="top">
           <input data-k="name" value="${esc(it.name)}" placeholder="明細 ${i + 1}，例如：三明治" aria-label="明細名稱">
-          <input data-k="unit_price" class="price num" inputmode="numeric" pattern="[0-9]*" value="${esc(it.unit_price)}" placeholder="金額" aria-label="金額">
+          <input data-k="unit_price" class="price num" inputmode="numeric" pattern="[0-9]*" value="${esc(it.unit_price)}" placeholder="單價" aria-label="單價">
+          <label class="qty-box"><span>×</span><input data-k="quantity" class="qty num" inputmode="numeric" pattern="[0-9]*" value="${esc(it.quantity ?? 1)}" aria-label="數量" onfocus="this.select()"></label>
         </div>
         <div class="tags">
           <label class="pill-select cat" style="background:${esc(c ? c.color : '#8A909C')}">${esc(c ? c.name : '選類別')} ▾
@@ -196,7 +197,7 @@ export default {
             <select data-k="project_id" aria-label="專項">${projectOptions(it.project_id)}</select>
           </label>` : ''}
           ${s.type === 'expense' ? `<button type="button" class="adv-pill" data-adv="${i}" aria-pressed="${Boolean(it.is_advance)}">代墊</button>` : ''}
-          ${Number(it.quantity) > 1 ? `<span class="muted small">× ${it.quantity}</span>` : ''}
+          <span class="small sub-amt" data-sub="${i}">${Number(it.quantity) > 1 && it.unit_price !== '' ? `小計 ${money(amountOf(it))}` : ''}</span>
           <span style="flex:1"></span>
           ${s.discount.amount && nets()[i] !== amountOf(it) ? `<span class="small" style="color:#15803D" data-net="${i}">折後 ${money(nets()[i])}</span>` : `<span class="small" style="color:#15803D" data-net="${i}"></span>`}
           <button type="button" class="icon-btn plain" data-remove="${i}" aria-label="刪除這筆明細" style="width:36px;height:36px" ${s.items.length === 1 ? 'disabled' : ''}>${icon('trash', 18)}</button>
@@ -246,10 +247,7 @@ export default {
         bodyHtml = `
           <div class="list">
             <div class="field"><label for="date">日期</label><input id="date" type="date" value="${esc(s.txn_date)}"></div>
-            <div class="stack" style="gap:2px;padding:10px 0">
-              <label for="title" style="font-size:12px;font-weight:700;color:var(--blue)">店家／大項名稱（必填）</label>
-              <input id="title" value="${esc(s.title)}" placeholder="例如：7-11、家樂福" style="border:0;padding:0;font-size:18px;font-weight:700;background:transparent;min-height:32px">
-            </div>
+            <div class="field"><label for="title">項目</label><input id="title" value="${esc(s.title)}" placeholder="例如：7-11、市場"></div>
             <div class="field"><label for="acc">${accLabel}</label><select id="acc" class="${acc && acc.kind === 'credit_card' ? 'orange' : ''}">${accountOptions(s.account_id, notLoan)}</select></div>
           </div>
           <div class="spread"><h2 class="section" style="font-size:15px" id="items-count">明細（${s.items.length}）</h2><span class="muted small">每筆各自選類別、專項</span></div>
@@ -313,6 +311,11 @@ export default {
       }
       const sm = el.querySelector('#summary');
       if (sm) sm.innerHTML = summary();
+      // 數量 > 1 時顯示「小計」＝單價 × 數量
+      el.querySelectorAll('[data-sub]').forEach((x) => {
+        const it = s.items[Number(x.dataset.sub)];
+        x.textContent = it && Number(it.quantity) > 1 && it.unit_price !== '' ? `小計 ${money(amountOf(it))}` : '';
+      });
     };
 
     const openDiscount = () => {
@@ -504,10 +507,10 @@ export default {
           if (mode === 'detail' && !String(s.title || '').trim()) {
             const first = (list.find((it) => it.name) || {}).name;
             const ok = first ? await confirmSheet({
-              title: '還沒填店家／大項名稱', body: `要用第一筆明細的名稱「${esc(first)}」當標題嗎？`,
+              title: '還沒填項目', body: `要用第一筆明細的名稱「${esc(first)}」當標題嗎？`,
               confirmLabel: `用「${esc(first)}」`, cancelLabel: '回去填寫', danger: false,
             }) : false;
-            if (!ok) { const t = el.querySelector('#title'); if (t) t.focus(); return showError({ message: '請填寫店家／大項名稱' }); }
+            if (!ok) { const t = el.querySelector('#title'); if (t) t.focus(); return showError({ message: '請填寫項目' }); }
             s.title = first;
             body.title = first;
           }
@@ -526,6 +529,16 @@ export default {
             is_advance: s.type === 'expense' && mode === 'detail' && Boolean(it.is_advance),
             advance_person: it.advance_person || null,
           }));
+        }
+        // 日期選到未來：存了之後要到那天才會出現在明細、算進餘額，先確認（常常是日期轉盤轉錯）
+        if (body.txn_date > todayStr()) {
+          const [, fm, fd] = body.txn_date.split('-').map(Number);
+          const ok = await confirmSheet({
+            title: `日期是 ${fm}/${fd}，還沒到喔`,
+            body: '未來日期的交易要到那一天才會出現在明細、算進帳戶餘額。是不是日期選錯了？',
+            confirmLabel: `照 ${fm}/${fd} 存`, cancelLabel: '回去改日期', danger: false,
+          });
+          if (!ok) { const d = el.querySelector('#date'); if (d) d.focus(); return; }
         }
         await busy(document.querySelector('.action-bar .btn'), async () => {
           try {
