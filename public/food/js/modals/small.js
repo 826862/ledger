@@ -1,6 +1,6 @@
 // 體重、飲水、睡眠、斷食、步數、＋快捷選單
 import { api } from '../api.js';
-import { esc, fmt, icon, toast, showError, busy, panel, compressImage, todayStr, zhDate, hm, localInput, SLEEP_QUALITY } from '../ui.js';
+import { esc, fmt, icon, toast, showError, busy, panel, compressImage, todayStr, zhDate, hm, localInput, SLEEP_QUALITY, imageFromClipboard, imageFromPasteEvent } from '../ui.js';
 
 export function openWeight({ date, kg, onSaved }) {
   const { $, close } = panel({
@@ -65,31 +65,49 @@ export async function openWater({ date, ml, onSaved }) {
 
 export function openSleep({ date, sleep, onSaved }) {
   let quality = sleep ? sleep.quality : null;
+  let noSleep = Boolean(sleep && sleep.minutes === 0);
   let read = []; // 截圖讀到的多晚
   const { $, $$, close } = panel({
     center: true, title: '編輯睡眠時間',
     body: `
-      <label class="shot-btn" id="sl-lbl">${icon('camera', 16)}<span>從健康 App 截圖讀取</span><input type="file" accept="image/*" id="sl-shot" hidden></label>
+      <div class="shot-row"><label class="shot-btn" id="sl-lbl">${icon('camera', 16)}<span>從健康 App 截圖讀取</span><input type="file" accept="image/*" id="sl-shot" hidden></label>
+        <button type="button" class="shot-btn paste-btn" id="sl-paste">${icon('copy', 16)}<span>貼上</span></button></div>
       <div id="sl-more" hidden></div>
       <div class="tiny muted" style="text-align:center">${zhDate(date)} 早上起床</div>
+      <button type="button" class="nosleep-btn ${noSleep ? 'on' : ''}" id="sl-none" aria-pressed="${noSleep}">${icon('moon', 15)} 昨晚沒睡（熬夜）</button>
+      <div id="sl-fields" ${noSleep ? 'hidden' : ''} class="stack-s">
       <div class="grid2">
         <div><span class="lbl-sm">入睡</span><input class="in2" type="time" id="sl-bed" value="${sleep && sleep.bed ? sleep.bed : ''}"></div>
         <div><span class="lbl-sm">起床</span><input class="in2" type="time" id="sl-wake" value="${sleep && sleep.wake ? sleep.wake : ''}"></div>
       </div>
       <div><span class="lbl-sm">實際睡眠（分鐘，選填；不填就用入睡到起床計算）</span>
         <input class="in2" id="sl-min" inputmode="numeric" value="${sleep && sleep.minutes ? sleep.minutes : ''}"></div>
-      <div><span class="lbl-sm">睡得怎麼樣</span><div class="grid4b" id="sl-q">${SLEEP_QUALITY.map((q, i) => `<button type="button" data-q="${i + 1}" class="${quality === i + 1 ? 'on' : ''}">${q}</button>`).join('')}</div></div>`,
+      <div><span class="lbl-sm">睡得怎麼樣</span><div class="grid4b" id="sl-q">${SLEEP_QUALITY.map((q, i) => `<button type="button" data-q="${i + 1}" class="${quality === i + 1 ? 'on' : ''}">${q}</button>`).join('')}</div></div>
+      </div>`,
     foot: '<div class="two-btn"><button type="button" class="ghost-btn" data-close>取消</button><button type="button" class="navy-btn" id="sl-ok">確認儲存</button></div>',
   });
   $('.panel-foot [data-close]').addEventListener('click', close);
+  $('#sl-none').addEventListener('click', () => {
+    noSleep = !noSleep;
+    $('#sl-none').classList.toggle('on', noSleep); $('#sl-none').setAttribute('aria-pressed', String(noSleep));
+    $('#sl-fields').hidden = noSleep;
+  });
   $('#sl-q').addEventListener('click', (e) => {
     const b = e.target.closest('[data-q]'); if (!b) return;
     quality = Number(b.dataset.q);
     $$('#sl-q button').forEach((x) => x.classList.toggle('on', Number(x.dataset.q) === quality));
   });
-  $('#sl-shot').addEventListener('change', async (e) => {
+  $('#sl-shot').addEventListener('change', (e) => {
     const file = e.target.files[0]; e.target.value = '';
-    if (!file) return;
+    if (file) readShot(file);
+  });
+  $('#sl-paste').addEventListener('click', async () => {
+    try { readShot(await imageFromClipboard()); } catch (err) { showError(err); }
+  });
+  $('#sl-bed').closest('.panel, dialog').addEventListener('paste', (e) => {
+    const f = imageFromPasteEvent(e); if (f) { e.preventDefault(); readShot(f); }
+  });
+  async function readShot(file) {
     const lbl = $('#sl-lbl');
     lbl.classList.add('busy'); lbl.querySelector('span').textContent = 'AI 讀取中…';
     try {
@@ -111,9 +129,10 @@ export function openSleep({ date, sleep, onSaved }) {
     } catch (err) { showError(err); } finally {
       lbl.classList.remove('busy'); lbl.querySelector('span').textContent = '從健康 App 截圖讀取';
     }
-  });
+  }
   $('#sl-ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     try {
+      if (noSleep) { await api.put(`/sleeps/${date}`, { no_sleep: true }); close(); onSaved(); return; }
       const bed = $('#sl-bed').value || null; const wake = $('#sl-wake').value || null;
       const minutes = $('#sl-min').value ? Number($('#sl-min').value) : null;
       if (!bed && !wake && !minutes && !quality) throw new Error('請輸入睡眠時間');

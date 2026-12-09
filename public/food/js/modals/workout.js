@@ -1,6 +1,6 @@
 // 新增／編輯運動（自由輸入課表、常用範本、Apple Watch 截圖）
 import { api } from '../api.js';
-import { esc, fmt, icon, toast, showError, busy, panel, compressImage, nowTime, todayStr, KIND_ICON } from '../ui.js';
+import { esc, fmt, icon, toast, showError, busy, panel, compressImage, nowTime, todayStr, KIND_ICON, imageFromClipboard, imageFromPasteEvent } from '../ui.js';
 
 export const TYPES = [
   ['strength', '肌力重訓'], ['walk', '有氧步行'], ['run', '跑步'],
@@ -19,7 +19,9 @@ export async function openWorkoutModal({ date, workout = null, onSaved }) {
   const { $, close } = panel({
     title: editing ? '編輯運動紀錄' : '新增運動與重訓紀錄',
     body: `
-      ${editing ? '' : `<label class="shot-btn" id="w-shotlbl">${icon('camera', 18)}<span>從 Apple Watch 截圖讀取</span><input type="file" accept="image/*" id="w-shot" hidden></label>
+      ${editing ? '' : `<div class="shot-row"><label class="shot-btn" id="w-shotlbl">${icon('camera', 18)}<span>從 Apple Watch 截圖讀取</span><input type="file" accept="image/*" id="w-shot" hidden></label>
+        <button type="button" class="shot-btn paste-btn" id="w-paste">${icon('copy', 16)}<span>貼上</span></button></div>
+      <div class="tiny muted" style="text-align:center;margin-top:-4px">在 Apple 健身的運動紀錄按「分享 → 拷貝」，回來按「貼上」</div>
       <div id="w-found" hidden></div>`}
       <div><span class="flabel">運動類型</span><div class="grid3b" id="w-types"></div></div>
       <div class="grid3b" style="grid-template-columns:2fr 1fr">
@@ -92,9 +94,18 @@ export async function openWorkoutModal({ date, workout = null, onSaved }) {
         } catch (err) { showError(err); }
       }, '新增中…');
     });
-    $('#w-shot').addEventListener('change', async (e) => {
+    $('#w-shot').addEventListener('change', (e) => {
       const file = e.target.files[0]; e.target.value = '';
-      if (!file) return;
+      if (file) readShot(file);
+    });
+    // 貼上：按鈕讀剪貼簿；鍵盤 ⌘V 也可以
+    $('#w-paste').addEventListener('click', async () => {
+      try { readShot(await imageFromClipboard()); } catch (err) { showError(err); }
+    });
+    $('#w-title').closest('.panel, dialog').addEventListener('paste', (e) => {
+      const f = imageFromPasteEvent(e); if (f) { e.preventDefault(); readShot(f); }
+    });
+    async function readShot(file) {
       const lbl = $('#w-shotlbl');
       lbl.classList.add('busy'); lbl.querySelector('span').textContent = 'AI 讀取中…';
       try {
@@ -117,7 +128,7 @@ export async function openWorkoutModal({ date, workout = null, onSaved }) {
       } catch (err) { showError(err); } finally {
         lbl.classList.remove('busy'); lbl.querySelector('span').textContent = '從 Apple Watch 截圖讀取';
       }
-    });
+    }
   }
 
   // ---------- 儲存 ----------

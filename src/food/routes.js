@@ -412,8 +412,8 @@ async function reviewContext(day) {
       昨天運動: y.workouts.map((w) => ({ 名稱: w.name, 分鐘: w.minutes, 消耗kcal: w.kcal, 平均心率: w.avg_hr, 內容: w.note || null })),
       昨天步數: y.activity ? y.activity.steps : null, 步數目標: s.steps_goal,
       昨天斷食: y.fast.done ? { 開始: y.fast.done.start_at, 結束: y.fast.done.end_at, 目標小時: y.fast.done.target_hours } : null,
-      昨晚睡眠: t.sleep ? { 入睡: t.sleep.bed, 起床: t.sleep.wake, 分鐘: t.sleep.minutes } : null,
-      前晚睡眠: y.sleep ? { 入睡: y.sleep.bed, 起床: y.sleep.wake, 分鐘: y.sleep.minutes } : null,
+      昨晚睡眠: t.sleep ? (t.sleep.minutes === 0 ? '整晚沒睡（熬夜）' : { 入睡: t.sleep.bed, 起床: t.sleep.wake, 分鐘: t.sleep.minutes }) : null,
+      前晚睡眠: y.sleep ? (y.sleep.minutes === 0 ? '整晚沒睡（熬夜）' : { 入睡: y.sleep.bed, 起床: y.sleep.wake, 分鐘: y.sleep.minutes }) : null,
       睡眠目標分鐘: s.sleep_goal_min,
       今天早上體重kg: t.weight ? Number(t.weight.kg) : null,
       最近14天體重: trend.rows.map((r) => ({ 日期: r.date, kg: Number(r.kg) })),
@@ -646,6 +646,15 @@ router.get('/sleeps', wrap(async (req, res) => {
 
 router.put('/sleeps/:day', wrap(async (req, res) => {
   const day = requireDate(req.params.day);
+  // 整晚沒睡（熬夜）：記成 0 分鐘，清掉入睡／起床時間
+  if (req.body.no_sleep === true) {
+    await query(
+      `INSERT INTO sleeps (day, bed_at, wake_at, minutes, quality, source) VALUES ($1, NULL, NULL, 0, NULL, 'manual')
+       ON CONFLICT (day) DO UPDATE SET bed_at = NULL, wake_at = NULL, minutes = 0, quality = NULL, source = 'manual'`,
+      [day]
+    );
+    return res.json({ ok: true });
+  }
   const { bed, wake } = req.body;
   const quality = num(req.body.quality);
   let bedAt = null; let wakeAt = null; let minutes = num(req.body.minutes);

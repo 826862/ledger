@@ -270,3 +270,23 @@ function parseTiff(v, t) {
   if (!m || m[1] === '0000') return null;
   return { date: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}` };
 }
+
+// ---------- 從剪貼簿拿圖片（Apple 健身「分享 → 拷貝」後直接貼上）----------
+export async function imageFromClipboard() {
+  if (!navigator.clipboard || !navigator.clipboard.read) throw new Error('這個瀏覽器不能直接讀剪貼簿，請改用截圖上傳');
+  let items;
+  try { items = await navigator.clipboard.read(); } catch (err) {
+    if (err && err.name === 'NotAllowedError') throw new Error('沒有允許貼上，按「貼上」時請在跳出的選單點「貼上」');
+    throw new Error('讀不到剪貼簿，請改用截圖上傳');
+  }
+  for (const it of items) {
+    const type = it.types.find((t) => t.startsWith('image/'));
+    if (type) return it.getType(type);
+  }
+  throw new Error('剪貼簿裡沒有圖片。在 Apple 健身的運動紀錄按「分享」→「拷貝」後再回來貼上');
+}
+// 在面板裡按 ⌘V／貼上時拿到的圖片
+export function imageFromPasteEvent(e) {
+  const f = [...(e.clipboardData ? e.clipboardData.items : [])].find((x) => x.kind === 'file' && x.type.startsWith('image/'));
+  return f ? f.getAsFile() : null;
+}

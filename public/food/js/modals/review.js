@@ -16,7 +16,7 @@ function factsHtml(f) {
     ${cell('蛋白質', `${fmt(f.protein)}g`, `目標 ${fmt(f.goals.protein)}g`, f.goals.protein && f.protein < f.goals.protein * 0.8 ? 'warn' : '')}
     ${cell('碳水／脂肪', `${fmt(f.carb)}／${fmt(f.fat)}`, `目標 ${fmt(f.goals.carb)}／${fmt(f.goals.fat)}`)}
     ${cell('運動', f.workouts.length ? `${f.workouts.reduce((t, w) => t + (w.minutes || 0), 0)} 分` : '休息', f.workouts.length ? `${fmt(f.workouts.reduce((t, w) => t + (w.kcal || 0), 0))} kcal` : (f.steps ? `${fmt(f.steps)} 步` : '—'))}
-    ${cell('昨晚睡眠', f.sleep_min ? `${Math.floor(f.sleep_min / 60)}h${String(f.sleep_min % 60).padStart(2, '0')}m` : '—', `目標 ${fmt(f.sleep_goal / 60, 1)} 小時`, f.sleep_min && f.sleep_min < f.sleep_goal - 60 ? 'warn' : '')}
+    ${cell('昨晚睡眠', f.sleep_min === 0 ? '沒睡' : f.sleep_min ? `${Math.floor(f.sleep_min / 60)}h${String(f.sleep_min % 60).padStart(2, '0')}m` : '—', `目標 ${fmt(f.sleep_goal / 60, 1)} 小時`, f.sleep_min !== null && f.sleep_min < f.sleep_goal - 60 ? 'warn' : '')}
     ${cell('今早體重', f.weight !== null ? `${fmt(f.weight, 1)}` : '—', f.weight === null ? '還沒量' : `前一次 ${dayW === null ? '—' : sign(dayW)}・7 天 ${weekW === null ? '—' : sign(weekW)}`)}
   </div>`;
 }

@@ -903,3 +903,10 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .wk-arrow:active { background: var(--soft); }
 .week-swipe { overflow: hidden; touch-action: pan-y; }
 .week-swipe .week2 { will-change: transform; }
+
+.nosleep-btn { width: 100%; height: 42px; border-radius: 12px; border: 1.5px dashed var(--line); background: #fff; color: var(--ink-2); font-size: 13px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.nosleep-btn.on { border-style: solid; border-color: #4338CA; background: #EEF2FF; color: #4338CA; }
+
+/* 截圖讀取＋貼上 */
+.shot-row { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 8px; }
+.paste-btn { font-family: inherit; }

@@ -42,7 +42,7 @@ export function pick(d, on) {
     weight: on('weight') && d.weight ? d.weight.kg : null,
     water: on('water') && d.water.ml ? d.water.ml : null,
     fast: on('fast') ? fastLine(d) : null,
-    sleep: on('sleep') && d.sleep && d.sleep.minutes ? d.sleep : null,
+    sleep: on('sleep') && d.sleep && d.sleep.minutes !== null && d.sleep.minutes !== undefined ? d.sleep : null,
     steps: on('steps') && d.activity && d.activity.steps ? d.activity.steps : null,
     meals: d.meals.filter((m) => on(`meal:${m.id}`)),
     workouts: d.workouts.filter((w) => on(`workout:${w.id}`)),
@@ -56,7 +56,7 @@ function cardHtml(d, p) {
     p.weight !== null ? box('晨起體重', `${fmt(p.weight, 1)} kg`) : '',
     p.water !== null ? box('飲水量', `${fmt(p.water / 1000, 1)} L`, '#0284C7') : '',
     p.steps !== null ? box('步數', fmt(p.steps)) : '',
-    p.sleep ? box('睡眠', hm(p.sleep.minutes), '#4338CA') : '',
+    p.sleep ? box('睡眠', p.sleep.minutes === 0 ? '沒睡' : hm(p.sleep.minutes), '#4338CA') : '',
   ].filter(Boolean);
   const meals = p.meals.map((m) => {
     const photo = m.photos[0];
@@ -96,7 +96,7 @@ function textSummary(d, p) {
   const lines = [`📅 ${zhDate(d.date)}`];
   if (p.weight !== null) lines.push(`⚖️ 晨起體重：${fmt(p.weight, 1)} kg`);
   if (p.water !== null) lines.push(`💧 飲水量：${fmt(p.water / 1000, 1)} L`);
-  if (p.sleep) lines.push(`😴 睡眠：${hm(p.sleep.minutes)}${p.sleep.bed ? `（${p.sleep.bed} → ${p.sleep.wake}）` : ''}`);
+  if (p.sleep) lines.push(`😴 睡眠：${p.sleep.minutes === 0 ? '沒睡（熬夜）' : hm(p.sleep.minutes)}${p.sleep.bed ? `（${p.sleep.bed} → ${p.sleep.wake}）` : ''}`);
   if (p.steps !== null) lines.push(`🚶 步數：${fmt(p.steps)}`);
   if (p.fast) lines.push(`⏱️ 斷食：${p.fast.title}`);
   if (p.meals.length) {

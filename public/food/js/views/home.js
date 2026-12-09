@@ -210,8 +210,9 @@ export default {
     const sleepCard = `
       <section class="mcard pad16" aria-label="睡眠">
         <div class="mhead"><span class="mlabel strong">${icon('moon', 14)} 昨晚睡眠紀錄</span>
-          <span style="display:inline-flex;align-items:center;gap:8px"><button type="button" class="txt-link navy" data-act="sleep">${sl ? '編輯睡眠' : '記錄睡眠'}</button>${sl && sl.minutes ? ck('sleep', '睡眠') : ''}</span></div>
-        ${sl && sl.minutes ? `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="big-num">${hm(sl.minutes).replace(' 小時 ', '小時 ')}${'鐘'}</span>
+          <span style="display:inline-flex;align-items:center;gap:8px"><button type="button" class="txt-link navy" data-act="sleep">${sl ? '編輯睡眠' : '記錄睡眠'}</button>${sl && sl.minutes !== null ? ck('sleep', '睡眠') : ''}</span></div>
+        ${sl && sl.minutes === 0 ? `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="big-num">沒睡</span><span class="wk-tag">熬夜</span></div>`
+          : sl && sl.minutes ? `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="big-num">${hm(sl.minutes).replace(' 小時 ', '小時 ')}${'鐘'}</span>
           ${sl.bed ? `<span class="meta-xs" style="font-size:12px">(${esc(sl.bed)} → ${esc(sl.wake)})</span>` : ''}
           ${sl.quality ? `<span class="wk-tag">${SLEEP_QUALITY[sl.quality - 1]}</span>` : ''}
           ${sl.source === 'apple_health' ? '<span class="wk-tag watch">Apple 健康</span>' : ''}</div>`
