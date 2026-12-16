@@ -64,6 +64,7 @@ router.get('/reports/category', wrap(async (req, res) => {
       `SELECT date_trunc('month', t.txn_date)::DATE AS month, SUM(i.amount)::BIGINT AS amount
        FROM transaction_items i JOIN transactions t ON t.id = i.transaction_id
        WHERE ${catCond} AND t.type IN ('expense', 'income') AND i.in_report AND NOT i.is_advance
+         AND NOT EXISTS (SELECT 1 FROM accounts na WHERE na.id = t.account_id AND na.nail_bag)
          AND t.txn_date >= ($1::date - INTERVAL '5 months') AND t.txn_date < ($1::date + INTERVAL '1 month')
        GROUP BY 1 ORDER BY 1`,
       params
@@ -72,7 +73,7 @@ router.get('/reports/category', wrap(async (req, res) => {
       `SELECT i.id, i.name, i.amount, t.id AS transaction_id, t.title, t.txn_date, a.name AS account_name, p.name AS project_name
        FROM transaction_items i JOIN transactions t ON t.id = i.transaction_id
        JOIN accounts a ON a.id = t.account_id LEFT JOIN projects p ON p.id = i.project_id
-       WHERE ${catCond} AND t.type IN ('expense', 'income') AND i.in_report AND NOT i.is_advance
+       WHERE ${catCond} AND t.type IN ('expense', 'income') AND i.in_report AND NOT i.is_advance AND NOT a.nail_bag
          AND t.txn_date >= $1::date AND t.txn_date < ($1::date + INTERVAL '1 month')
        ORDER BY i.amount DESC, t.txn_date DESC`,
       params

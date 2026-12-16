@@ -424,13 +424,8 @@ router.get('/nail', wrap(async (req, res) => {
     const alIncome = income.rows.filter((t) => cfg.alnail_account_id && t.account_id === cfg.alnail_account_id).reduce((s, t) => s + nailAmt(t), 0);
     const dwIncome = incomeTotal - alIncome;
     // 這個月已經手動存進 10% 袋的
-    const { rows: man } = await client.query(
-      `SELECT COALESCE(SUM(amount) FILTER (WHERE account_id = $3), 0)::BIGINT AS dw,
-              COALESCE(SUM(amount) FILTER (WHERE account_id = COALESCE($4, 0)), 0)::BIGINT AS al
-       FROM transactions WHERE type = 'transfer' AND source = 'manual' AND to_account_id = $2
-         AND txn_date >= $1::date AND txn_date < ($1::date + INTERVAL '1 month')`,
-      [month, cfg.bag_account_id, cfg.source_account_id, cfg.alnail_account_id || null]
-    );
+    const { rows: man } = await client.query(require('../lib/autopay').MANUAL_SQL,
+      [month, cfg.bag_account_id, cfg.source_account_id, cfg.alnail_account_id || null]);
     const dwDue = Math.max(0, settings.nailAllocation(dwIncome, rate) - man[0].dw);
     const alDue = cfg.alnail_account_id ? Math.max(0, settings.nailAllocation(alIncome, rate) - man[0].al) : 0;
     return {
@@ -487,7 +482,9 @@ router.put('/nail/settings', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// 手動存入 10%：拿到錢就先把 10% 放進 10% 袋（DwNail 從入帳帳戶、AlNail 從 AlNail 袋）
+// 手動存入 10%：拿到錢就先把 10% 放進 10% 袋
+//   DwNail：只在 10% 袋記一筆存入，不動個人帳戶（收入可能是現金或匯款，個人那邊自己記支出）
+//   AlNail：從 AlNail 袋轉進 10% 袋
 // 月初自動撥款時會扣掉這個月已經手動存的
 router.post('/nail/deposit', wrap(async (req, res) => {
   const amount = requireInt(req.body.amount, '金額', { min: 1 });
@@ -497,38 +494,36 @@ router.post('/nail/deposit', wrap(async (req, res) => {
     if (!cfg) throw new HttpError(400, '還沒完成美甲設定');
     const isAl = req.body.source === 'al';
     if (isAl && !cfg.alnail_account_id) throw new HttpError(400, '還沒設定 AlNail 現金袋');
-    const from = isAl ? cfg.alnail_account_id : cfg.source_account_id;
     const rate = Number(cfg.rate) || 10;
     const income = toInt(req.body.income);
     const title = `${isAl ? 'AlNail' : 'DwNail'} ${rate}%${income ? `（收到 ${income.toLocaleString()}）` : ''}`;
-    const { rows } = await client.query(
-      `INSERT INTO transactions (type, txn_date, account_id, to_account_id, amount, title, source)
-       VALUES ('transfer', $1, $2, $3, $4, $5, 'manual') RETURNING id`,
-      [date, from, cfg.bag_account_id, amount, title]
-    );
+    const { rows } = isAl
+      ? await client.query(
+        `INSERT INTO transactions (type, txn_date, account_id, to_account_id, amount, title, source)
+         VALUES ('transfer', $1, $2, $3, $4, $5, 'manual') RETURNING id`,
+        [date, cfg.alnail_account_id, cfg.bag_account_id, amount, title])
+      : await client.query(
+        `INSERT INTO transactions (type, txn_date, account_id, amount, title, source)
+         VALUES ('adjustment', $1, $2, $3, $4, 'manual') RETURNING id`,
+        [date, cfg.bag_account_id, amount, title]);
     return rows[0].id;
   });
   res.json({ ok: true, id });
 }));
 
-// 從 AlNail 現金袋領錢出來（放回自己的帳戶，例如現金）
+// 從 AlNail 現金袋領錢出來：只在 AlNail 袋記一筆領出，不動個人帳戶（要記進自己的帳，自己在明細記）
 router.post('/nail/withdraw', wrap(async (req, res) => {
   const amount = requireInt(req.body.amount, '金額', { min: 1 });
   const date = dates.isDate(req.body.date) ? req.body.date : dates.today();
   const id = await tx(async (client) => {
     const cfg = await settings.get(client, 'nail', null);
     if (!cfg || !cfg.alnail_account_id) throw new HttpError(400, '還沒設定 AlNail 現金袋');
-    const to = toInt(req.body.to_account_id) || cfg.source_account_id;
-    const { rows: acc } = await client.query(
-      `SELECT a.id, a.kind, a.nail_bag FROM accounts a WHERE a.id = $1 AND NOT a.archived`, [to]
-    );
-    if (!acc[0] || acc[0].kind !== 'deposit' || acc[0].nail_bag) throw new HttpError(400, '領出的錢要放進一般的存款或現金帳戶');
     const { rows: bal } = await client.query('SELECT balance FROM v_account_balances WHERE id = $1', [cfg.alnail_account_id]);
     if (bal[0] && amount > Number(bal[0].balance)) throw new HttpError(400, `AlNail 現金袋只剩 ${Number(bal[0].balance).toLocaleString()}`);
     const { rows } = await client.query(
-      `INSERT INTO transactions (type, txn_date, account_id, to_account_id, amount, title)
-       VALUES ('transfer', $1, $2, $3, $4, $5) RETURNING id`,
-      [date, cfg.alnail_account_id, to, amount, (typeof req.body.note === 'string' && req.body.note.trim().slice(0, 60)) || 'AlNail 現金袋領出']
+      `INSERT INTO transactions (type, txn_date, account_id, amount, title, source)
+       VALUES ('adjustment', $1, $2, $3, $4, 'manual') RETURNING id`,
+      [date, cfg.alnail_account_id, -amount, (typeof req.body.note === 'string' && req.body.note.trim().slice(0, 60)) || 'AlNail 現金袋領出']
     );
     return rows[0].id;
   });

@@ -2,6 +2,16 @@ const dates = require('./dates');
 const settings = require('./settings');
 const recurring = require('./recurring');
 
+// 這個月已經手動存進 10% 袋的金額：
+//   DwNail：10% 袋上標題以 DwNail 開頭的存入（或舊版從入帳帳戶轉進來的）
+//   AlNail：從 AlNail 袋手動轉進 10% 袋的
+const MANUAL_SQL = `
+  SELECT COALESCE(SUM(amount) FILTER (WHERE (type = 'adjustment' AND account_id = $2 AND title LIKE 'DwNail%' AND amount > 0)
+                                          OR (type = 'transfer' AND account_id = $3 AND to_account_id = $2)), 0)::BIGINT AS dw,
+         COALESCE(SUM(amount) FILTER (WHERE type = 'transfer' AND account_id = COALESCE($4, 0) AND to_account_id = $2), 0)::BIGINT AS al
+  FROM transactions WHERE source = 'manual'
+    AND txn_date >= $1::date AND txn_date < ($1::date + INTERVAL '1 month')`;
+
 // 下一個扣款日（嚴格晚於 afterDate）
 function nextLoanDate(afterDate, day) {
   const { y, m } = dates.parse(afterDate);
@@ -89,9 +99,9 @@ async function run(client) {
   }
 
   // 美甲 10% 現金袋：每個月 1 號，把上個月的
-  //   DwNail 現金收入（美甲收入、記在一般帳戶）× 10% → 從入帳帳戶（現金）轉進 10% 袋
-  //   AlNail 收入（記在 AlNail 現金袋）× 10%           → 從 AlNail 袋轉進 10% 袋
-  // 各自四捨五入到百位
+  //   DwNail 收入（美甲收入、記在一般帳戶）× 10% → 只在 10% 袋記一筆存入（不動個人帳戶，個人那邊自己記支出）
+  //   AlNail 收入（記在 AlNail 現金袋）× 10%     → 從 AlNail 袋轉進 10% 袋
+  // 各自四捨五入到百位；這個月已經手動存的先扣掉
   // 欄位還沒建好（伺服器剛啟動）就等下一次再撥，不在這個交易裡改資料表
   const nail = require('./nailbags').isReady() ? await settings.get(client, 'nail') : null;
   if (nail && nail.bag_account_id && nail.source_account_id && nail.income_category_id && nail.start_month) {
@@ -113,26 +123,24 @@ async function run(client) {
         const nextMonth = dates.make(Number(month.slice(0, 4)), Number(month.slice(5, 7)) + 1, 1);
         const m = Number(month.slice(5, 7));
         const move = async (from, amount, title) => {
-          if (!(amount > 0) || !from) return null;
-          const { rows } = await client.query(
-            `INSERT INTO transactions (type, txn_date, account_id, to_account_id, amount, title, source, pending_review)
-             VALUES ('transfer', $1, $2, $3, $4, $5, 'autopay', TRUE) RETURNING id`,
-            [nextMonth, from, nail.bag_account_id, amount, title]
-          );
+          if (!(amount > 0)) return null;
+          const { rows } = from
+            ? await client.query(
+              `INSERT INTO transactions (type, txn_date, account_id, to_account_id, amount, title, source)
+               VALUES ('transfer', $1, $2, $3, $4, $5, 'autopay') RETURNING id`,
+              [nextMonth, from, nail.bag_account_id, amount, title])
+            : await client.query(
+              `INSERT INTO transactions (type, txn_date, account_id, amount, title, source)
+               VALUES ('adjustment', $1, $2, $3, $4, 'autopay') RETURNING id`,
+              [nextMonth, nail.bag_account_id, amount, title]);
           return rows[0].id;
         };
         // 這個月已經手動存進 10% 袋的（拿到錢就先撈 10%），月初只補不足的部分
-        const { rows: man } = await client.query(
-          `SELECT COALESCE(SUM(amount) FILTER (WHERE account_id = $3), 0)::BIGINT AS dw,
-                  COALESCE(SUM(amount) FILTER (WHERE account_id = COALESCE($4, 0)), 0)::BIGINT AS al
-           FROM transactions WHERE type = 'transfer' AND source = 'manual' AND to_account_id = $2
-             AND txn_date >= $1::date AND txn_date < ($1::date + INTERVAL '1 month')`,
-          [month, nail.bag_account_id, nail.source_account_id, nail.alnail_account_id || null]
-        );
+        const { rows: man } = await client.query(MANUAL_SQL, [month, nail.bag_account_id, nail.source_account_id, nail.alnail_account_id || null]);
         const dw = inc[0].dw; const al = inc[0].al;
         const dwAmt = Math.max(0, settings.nailAllocation(dw, rate) - man[0].dw);
         const alAmt = nail.alnail_account_id ? Math.max(0, settings.nailAllocation(al, rate) - man[0].al) : 0;
-        const dwTx = await move(nail.source_account_id, dwAmt, `DwNail ${rate}%（${m} 月收入 ${dw.toLocaleString()}）`);
+        const dwTx = await move(null, dwAmt, `DwNail ${rate}%（${m} 月收入 ${dw.toLocaleString()}）`);
         const alTx = await move(nail.alnail_account_id, alAmt, `AlNail ${rate}%（${m} 月收入 ${al.toLocaleString()}）`);
         await client.query(
           'INSERT INTO nail_allocations (month, income, amount, transaction_id, al_income, al_amount, al_transaction_id) VALUES ($1, $2, $3, $4, $5, $6, $7)',
@@ -144,4 +152,4 @@ async function run(client) {
   }
 }
 
-module.exports = { run, nextLoanDate, recordLoanPayment };
+module.exports = { MANUAL_SQL, run, nextLoanDate, recordLoanPayment };

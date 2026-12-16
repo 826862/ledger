@@ -23,8 +23,12 @@ export async function confirmDeleteTxns(list) {
 export default {
   async render(el, params, query, alive) {
     const month = /^\d{4}-\d{2}$/.test(query.month || '') ? query.month : todayStr().slice(0, 7);
-    const txns = await api.get(`/transactions?month=${month}`);
+    const [rawTxns, accounts] = await Promise.all([api.get(`/transactions?month=${month}`), api.accounts()]);
     if (!alive()) return;
+    // 美甲現金袋（10% 袋、AlNail 袋）內部的紀錄只在美甲頁看：袋子自己的收入、支出、校正，和兩個袋子之間的轉帳
+    // 跟自己帳戶有關的（例如從現金存 10% 進袋子、從 AlNail 袋領出到現金）還是會列出來，因為會影響帳戶餘額
+    const bags = new Set(accounts.filter((a) => a.nail_bag).map((a) => a.id));
+    const txns = rawTxns.filter((t) => !(bags.has(t.account_id) && (!t.to_account_id || bags.has(t.to_account_id))));
     const today = todayStr();
     const filter = ['expense', 'income', 'transfer'].includes(query.f) ? query.f : 'all';
     const all = txns.filter((t) => t.affects_balance && t.txn_date <= today);
