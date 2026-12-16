@@ -423,6 +423,16 @@ router.get('/nail', wrap(async (req, res) => {
     // 分開算：AlNail（記在 AlNail 袋）和 DwNail（記在一般帳戶，例如現金）
     const alIncome = income.rows.filter((t) => cfg.alnail_account_id && t.account_id === cfg.alnail_account_id).reduce((s, t) => s + nailAmt(t), 0);
     const dwIncome = incomeTotal - alIncome;
+    // 這個月已經手動存進 10% 袋的
+    const { rows: man } = await client.query(
+      `SELECT COALESCE(SUM(amount) FILTER (WHERE account_id = $3), 0)::BIGINT AS dw,
+              COALESCE(SUM(amount) FILTER (WHERE account_id = COALESCE($4, 0)), 0)::BIGINT AS al
+       FROM transactions WHERE type = 'transfer' AND source = 'manual' AND to_account_id = $2
+         AND txn_date >= $1::date AND txn_date < ($1::date + INTERVAL '1 month')`,
+      [month, cfg.bag_account_id, cfg.source_account_id, cfg.alnail_account_id || null]
+    );
+    const dwDue = Math.max(0, settings.nailAllocation(dwIncome, rate) - man[0].dw);
+    const alDue = cfg.alnail_account_id ? Math.max(0, settings.nailAllocation(alIncome, rate) - man[0].al) : 0;
     return {
       month: month.slice(0, 7),
       configured: true,
@@ -432,9 +442,11 @@ router.get('/nail', wrap(async (req, res) => {
       income_count: income.rows.length,
       dw_income: dwIncome,
       al_income: alIncome,
-      dw_estimate: settings.nailAllocation(dwIncome, rate),
-      al_estimate: cfg.alnail_account_id ? settings.nailAllocation(alIncome, rate) : 0,
-      allocation_estimate: settings.nailAllocation(dwIncome, rate) + (cfg.alnail_account_id ? settings.nailAllocation(alIncome, rate) : 0),
+      dw_manual: man[0].dw,
+      al_manual: man[0].al,
+      dw_estimate: dwDue,
+      al_estimate: alDue,
+      allocation_estimate: dwDue + alDue,
       alnail_name: al.rows[0] ? al.rows[0].name : null,
       alnail_balance: al.rows[0] ? al.rows[0].balance : null,
       alnail_transactions: alTx.rows,
@@ -473,6 +485,30 @@ router.put('/nail/settings', wrap(async (req, res) => {
     await nailbags.sync(client);
   });
   res.json({ ok: true });
+}));
+
+// 手動存入 10%：拿到錢就先把 10% 放進 10% 袋（DwNail 從入帳帳戶、AlNail 從 AlNail 袋）
+// 月初自動撥款時會扣掉這個月已經手動存的
+router.post('/nail/deposit', wrap(async (req, res) => {
+  const amount = requireInt(req.body.amount, '金額', { min: 1 });
+  const date = dates.isDate(req.body.date) ? req.body.date : dates.today();
+  const id = await tx(async (client) => {
+    const cfg = await settings.get(client, 'nail', null);
+    if (!cfg) throw new HttpError(400, '還沒完成美甲設定');
+    const isAl = req.body.source === 'al';
+    if (isAl && !cfg.alnail_account_id) throw new HttpError(400, '還沒設定 AlNail 現金袋');
+    const from = isAl ? cfg.alnail_account_id : cfg.source_account_id;
+    const rate = Number(cfg.rate) || 10;
+    const income = toInt(req.body.income);
+    const title = `${isAl ? 'AlNail' : 'DwNail'} ${rate}%${income ? `（收到 ${income.toLocaleString()}）` : ''}`;
+    const { rows } = await client.query(
+      `INSERT INTO transactions (type, txn_date, account_id, to_account_id, amount, title, source)
+       VALUES ('transfer', $1, $2, $3, $4, $5, 'manual') RETURNING id`,
+      [date, from, cfg.bag_account_id, amount, title]
+    );
+    return rows[0].id;
+  });
+  res.json({ ok: true, id });
 }));
 
 // 從 AlNail 現金袋領錢出來（放回自己的帳戶，例如現金）

@@ -121,9 +121,17 @@ async function run(client) {
           );
           return rows[0].id;
         };
+        // 這個月已經手動存進 10% 袋的（拿到錢就先撈 10%），月初只補不足的部分
+        const { rows: man } = await client.query(
+          `SELECT COALESCE(SUM(amount) FILTER (WHERE account_id = $3), 0)::BIGINT AS dw,
+                  COALESCE(SUM(amount) FILTER (WHERE account_id = COALESCE($4, 0)), 0)::BIGINT AS al
+           FROM transactions WHERE type = 'transfer' AND source = 'manual' AND to_account_id = $2
+             AND txn_date >= $1::date AND txn_date < ($1::date + INTERVAL '1 month')`,
+          [month, nail.bag_account_id, nail.source_account_id, nail.alnail_account_id || null]
+        );
         const dw = inc[0].dw; const al = inc[0].al;
-        const dwAmt = settings.nailAllocation(dw, rate);
-        const alAmt = nail.alnail_account_id ? settings.nailAllocation(al, rate) : 0;
+        const dwAmt = Math.max(0, settings.nailAllocation(dw, rate) - man[0].dw);
+        const alAmt = nail.alnail_account_id ? Math.max(0, settings.nailAllocation(al, rate) - man[0].al) : 0;
         const dwTx = await move(nail.source_account_id, dwAmt, `DwNail ${rate}%（${m} 月收入 ${dw.toLocaleString()}）`);
         const alTx = await move(nail.alnail_account_id, alAmt, `AlNail ${rate}%（${m} 月收入 ${al.toLocaleString()}）`);
         await client.query(

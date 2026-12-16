@@ -63,13 +63,16 @@ export default {
         <div class="panel stack" style="gap:4px;padding:12px">
           <span class="muted small">${esc(d.bag_name || '10% 現金袋')}</span>
           <span class="num" style="font-size:20px;font-weight:700">${money(d.bag_balance)}</span>
-          <span class="muted small">下個月 1 號撥入 ${money(d.allocation_estimate)}</span>
-          <span class="muted small" style="font-size:11px">DwNail ${money(d.dw_estimate)}${d.settings.alnail_account_id ? `＋AlNail ${money(d.al_estimate)}` : ''}</span>
+          <span class="muted small">下個月 1 號補撥 ${money(d.allocation_estimate)}</span>
+          <span class="muted small" style="font-size:11px">DwNail ${money(d.dw_estimate)}${d.settings.alnail_account_id ? `＋AlNail ${money(d.al_estimate)}` : ''}${d.dw_manual || d.al_manual ? `（本月已手動存 ${money(d.dw_manual + d.al_manual)}）` : ''}</span>
+          <button type="button" class="btn small" id="dep-btn" style="min-height:34px;margin-top:2px">存入 10%</button>
+          <button type="button" class="link-btn small" data-adjust="${d.settings.bag_account_id}" data-name="${esc(d.bag_name || '10% 現金袋')}" data-bal="${d.bag_balance}">校正餘額</button>
         </div>
         ${d.settings.alnail_account_id ? `<div class="panel stack" style="gap:4px;padding:12px">
           <span class="muted small">${esc(d.alnail_name || 'AlNail 現金袋')}</span>
           <span class="num" style="font-size:20px;font-weight:700">${money(d.alnail_balance)}</span>
           <button type="button" class="btn small ghost" id="al-out" style="min-height:34px;margin-top:2px">領出</button>
+          <button type="button" class="link-btn small" data-adjust="${d.settings.alnail_account_id}" data-name="${esc(d.alnail_name || 'AlNail 現金袋')}" data-bal="${d.alnail_balance}">校正餘額</button>
         </div>` : `<div class="panel stack" style="gap:4px;padding:12px"><span class="muted small">AlNail 現金袋</span><span class="muted small">在右上角設定裡選一個帳戶當 AlNail 現金袋</span></div>`}
       </div>
       <div class="grid-3">
@@ -104,6 +107,22 @@ export default {
         <a class="btn ghost" href="#/add?preset=nailtool" style="min-height:48px;font-size:14px">用收入袋付其他費用</a>
       </div>
 
+      <dialog class="sheet" id="dep-sheet">
+        <form method="dialog" class="stack">
+          <strong>存入 ${d.rate}% 到 ${esc(d.bag_name || '10% 現金袋')}</strong>
+          <div class="segmented" role="group" aria-label="收入來源" id="dep-src">
+            <button type="button" aria-pressed="true" data-src="dw">DwNail（從${esc((accounts.find((a) => a.id === d.settings.source_account_id) || {}).name || '現金')}）</button>
+            ${d.settings.alnail_account_id ? '<button type="button" aria-pressed="false" data-src="al">AlNail（從袋子）</button>' : ''}
+          </div>
+          <div class="list">
+            <div class="field"><label for="dep-inc">這次收到</label><input id="dep-inc" class="num" inputmode="numeric" pattern="[0-9]*" placeholder="例如 4700"></div>
+            <div class="field"><label for="dep-amt">存入 ${d.rate}%</label><input id="dep-amt" class="num" inputmode="numeric" pattern="[0-9]*" placeholder="自動算"></div>
+          </div>
+          <span class="muted small">填收到的金額會自動算 ${d.rate}%（四捨五入到百），也可以直接改存入金額。月初自動撥款會扣掉這個月已經手動存的。</span>
+          <div class="grid-2"><button class="btn ghost" value="cancel" formnovalidate>取消</button><button class="btn" value="ok">存入</button></div>
+        </form>
+      </dialog>
+
       <dialog class="sheet" id="al-sheet">
         <form method="dialog" class="stack">
           <strong>從 AlNail 現金袋領出</strong>
@@ -126,6 +145,38 @@ export default {
 
     const sheet = el.querySelector('#sheet');
     el.querySelector('#settings').addEventListener('click', () => sheet.showModal());
+    // 存入 10%
+    const depSheet = el.querySelector('#dep-sheet');
+    let depSrc = 'dw';
+    el.querySelector('#dep-btn').addEventListener('click', () => {
+      depSheet.querySelector('#dep-inc').value = ''; depSheet.querySelector('#dep-amt').value = ''; depSheet.showModal();
+    });
+    depSheet.querySelector('#dep-src').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-src]'); if (!b) return;
+      depSrc = b.dataset.src;
+      depSheet.querySelectorAll('[data-src]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    });
+    depSheet.querySelector('#dep-inc').addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      depSheet.querySelector('#dep-amt').value = v > 0 ? Math.round((v * d.rate) / 100 / 100) * 100 : '';
+    });
+    depSheet.addEventListener('close', async () => {
+      if (depSheet.returnValue !== 'ok') return;
+      try {
+        const amount = Number(depSheet.querySelector('#dep-amt').value);
+        if (!(amount > 0)) throw new Error('請填存入的金額');
+        await api.post('/nail/deposit', { source: depSrc, amount, income: Number(depSheet.querySelector('#dep-inc').value) || null });
+        invalidate('accounts'); toast(`已存入 ${money(amount)}`); this.render(el, params, query, alive);
+      } catch (err) { showError(err); }
+    });
+    // 校正袋子的餘額（袋子不在帳戶頁，所以在這裡校正）
+    el.querySelectorAll('[data-adjust]').forEach((b) => b.addEventListener('click', async () => {
+      const v = prompt(`${b.dataset.name} 現在實際有多少錢？（目前記錄 ${Number(b.dataset.bal).toLocaleString()}）`, b.dataset.bal);
+      if (v === null || v.trim() === '') return;
+      const actual = Number(v.replace(/[,\s]/g, ''));
+      if (!Number.isInteger(actual) || actual < 0) { showError(new Error('請填整數金額')); return; }
+      try { await api.post(`/accounts/${b.dataset.adjust}/adjust`, { actual_balance: actual }); invalidate('accounts'); toast('已校正'); this.render(el, params, query, alive); } catch (err) { showError(err); }
+    }));
     const alSheet = el.querySelector('#al-sheet');
     const alBtn = el.querySelector('#al-out');
     if (alBtn) alBtn.addEventListener('click', () => { alSheet.querySelector('#al-amt').value = ''; alSheet.showModal(); });
