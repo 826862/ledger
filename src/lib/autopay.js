@@ -88,8 +88,12 @@ async function run(client) {
     await client.query('UPDATE subscriptions SET next_date = $2 WHERE id = $1', [sub.id, next]);
   }
 
-  // 美甲 10% 收入袋：每個月結束後，把上個月美甲收入的一定比例轉進收入袋
-  const nail = await settings.get(client, 'nail');
+  // 美甲 10% 現金袋：每個月 1 號，把上個月的
+  //   DwNail 現金收入（美甲收入、記在一般帳戶）× 10% → 從入帳帳戶（現金）轉進 10% 袋
+  //   AlNail 收入（記在 AlNail 現金袋）× 10%           → 從 AlNail 袋轉進 10% 袋
+  // 各自四捨五入到百位
+  // 欄位還沒建好（伺服器剛啟動）就等下一次再撥，不在這個交易裡改資料表
+  const nail = require('./nailbags').isReady() ? await settings.get(client, 'nail') : null;
   if (nail && nail.bag_account_id && nail.source_account_id && nail.income_category_id && nail.start_month) {
     const rate = Number(nail.rate) || 10;
     const thisMonth = `${today.slice(0, 7)}-01`;
@@ -99,28 +103,32 @@ async function run(client) {
       const { rows: done } = await client.query('SELECT 1 FROM nail_allocations WHERE month = $1', [month]);
       if (!done.length) {
         const { rows: inc } = await client.query(
-          `SELECT COALESCE(SUM(i.amount), 0)::BIGINT AS income
+          `SELECT COALESCE(SUM(i.amount) FILTER (WHERE t.account_id <> COALESCE($3, 0)), 0)::BIGINT AS dw,
+                  COALESCE(SUM(i.amount) FILTER (WHERE t.account_id = COALESCE($3, 0)), 0)::BIGINT AS al
            FROM transaction_items i JOIN transactions t ON t.id = i.transaction_id
            WHERE t.type = 'income' AND i.category_id = $1 AND NOT i.is_advance
              AND t.txn_date >= $2::date AND t.txn_date < ($2::date + INTERVAL '1 month')`,
-          [nail.income_category_id, month]
+          [nail.income_category_id, month, nail.alnail_account_id || null]
         );
-        const income = inc[0].income;
-        const amount = settings.nailAllocation(income, rate);
-        let txnId = null;
-        if (amount > 0) {
-          const nextMonth = dates.make(Number(month.slice(0, 4)), Number(month.slice(5, 7)) + 1, 1);
+        const nextMonth = dates.make(Number(month.slice(0, 4)), Number(month.slice(5, 7)) + 1, 1);
+        const m = Number(month.slice(5, 7));
+        const move = async (from, amount, title) => {
+          if (!(amount > 0) || !from) return null;
           const { rows } = await client.query(
             `INSERT INTO transactions (type, txn_date, account_id, to_account_id, amount, title, source, pending_review)
              VALUES ('transfer', $1, $2, $3, $4, $5, 'autopay', TRUE) RETURNING id`,
-            [nextMonth, nail.source_account_id, nail.bag_account_id, amount,
-             `美甲 ${rate}% 收入袋（${Number(month.slice(5, 7))} 月）`]
+            [nextMonth, from, nail.bag_account_id, amount, title]
           );
-          txnId = rows[0].id;
-        }
+          return rows[0].id;
+        };
+        const dw = inc[0].dw; const al = inc[0].al;
+        const dwAmt = settings.nailAllocation(dw, rate);
+        const alAmt = nail.alnail_account_id ? settings.nailAllocation(al, rate) : 0;
+        const dwTx = await move(nail.source_account_id, dwAmt, `DwNail ${rate}%（${m} 月收入 ${dw.toLocaleString()}）`);
+        const alTx = await move(nail.alnail_account_id, alAmt, `AlNail ${rate}%（${m} 月收入 ${al.toLocaleString()}）`);
         await client.query(
-          'INSERT INTO nail_allocations (month, income, amount, transaction_id) VALUES ($1, $2, $3, $4)',
-          [month, income, amount, txnId]
+          'INSERT INTO nail_allocations (month, income, amount, transaction_id, al_income, al_amount, al_transaction_id) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          [month, dw, dwAmt, dwTx, al, alAmt, alTx]
         );
       }
       month = dates.make(Number(month.slice(0, 4)), Number(month.slice(5, 7)) + 1, 1);

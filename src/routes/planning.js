@@ -3,6 +3,7 @@ const { query, tx } = require('../db');
 const dates = require('../lib/dates');
 const settings = require('../lib/settings');
 const recurring = require('../lib/recurring');
+const nailbags = require('../lib/nailbags');
 const { insertItems, LIST_SQL, LIST_GROUP } = require('./transactions');
 const { HttpError, wrap, toInt, requireInt, requireText } = require('./util');
 
@@ -398,6 +399,16 @@ router.get('/nail', wrap(async (req, res) => {
     const bag = await client.query(
       `SELECT a.name, b.balance FROM accounts a JOIN v_account_balances b ON b.id = a.id WHERE a.id = $1`, [cfg.bag_account_id]
     );
+    // AlNail 現金袋：工作室客人的收入放這裡，隔一段時間領出來
+    const al = cfg.alnail_account_id ? await client.query(
+      `SELECT a.name, b.balance FROM accounts a JOIN v_account_balances b ON b.id = a.id WHERE a.id = $1`, [cfg.alnail_account_id]
+    ) : { rows: [] };
+    const alTx = cfg.alnail_account_id ? await client.query(
+      `${LIST_SQL} WHERE (t.account_id = $2 OR t.to_account_id = $2)
+         AND t.txn_date >= $1::date AND t.txn_date < ($1::date + INTERVAL '1 month')
+       ${LIST_GROUP} ORDER BY t.txn_date DESC, t.id DESC`,
+      [month, cfg.alnail_account_id]
+    ) : { rows: [] };
     const allocation = await client.query('SELECT * FROM nail_allocations WHERE month = $1', [month]);
     const history = await client.query(
       `SELECT date_trunc('month', t.txn_date)::DATE AS month, SUM(i.amount)::BIGINT AS income
@@ -407,9 +418,11 @@ router.get('/nail', wrap(async (req, res) => {
        GROUP BY 1 ORDER BY 1`,
       [cfg.income_category_id, month]
     );
-    const incomeTotal = income.rows.reduce(
-      (s, t) => s + t.items.filter((i) => i.category_id === cfg.income_category_id && !i.is_advance).reduce((x, i) => x + i.amount, 0), 0
-    );
+    const nailAmt = (t) => t.items.filter((i) => i.category_id === cfg.income_category_id && !i.is_advance).reduce((x, i) => x + i.amount, 0);
+    const incomeTotal = income.rows.reduce((s, t) => s + nailAmt(t), 0);
+    // 分開算：AlNail（記在 AlNail 袋）和 DwNail（記在一般帳戶，例如現金）
+    const alIncome = income.rows.filter((t) => cfg.alnail_account_id && t.account_id === cfg.alnail_account_id).reduce((s, t) => s + nailAmt(t), 0);
+    const dwIncome = incomeTotal - alIncome;
     return {
       month: month.slice(0, 7),
       configured: true,
@@ -417,7 +430,14 @@ router.get('/nail', wrap(async (req, res) => {
       rate,
       income_total: incomeTotal,
       income_count: income.rows.length,
-      allocation_estimate: settings.nailAllocation(incomeTotal, rate),
+      dw_income: dwIncome,
+      al_income: alIncome,
+      dw_estimate: settings.nailAllocation(dwIncome, rate),
+      al_estimate: cfg.alnail_account_id ? settings.nailAllocation(alIncome, rate) : 0,
+      allocation_estimate: settings.nailAllocation(dwIncome, rate) + (cfg.alnail_account_id ? settings.nailAllocation(alIncome, rate) : 0),
+      alnail_name: al.rows[0] ? al.rows[0].name : null,
+      alnail_balance: al.rows[0] ? al.rows[0].balance : null,
+      alnail_transactions: alTx.rows,
       allocation: allocation.rows[0] || null,
       bag_name: bag.rows[0] ? bag.rows[0].name : null,
       bag_balance: bag.rows[0] ? bag.rows[0].balance : null,
@@ -436,9 +456,11 @@ router.put('/nail/settings', wrap(async (req, res) => {
     tool_category_id: toInt(b.tool_category_id),
     source_account_id: requireInt(b.source_account_id, '美甲收入入帳帳戶'),
     bag_account_id: requireInt(b.bag_account_id, '收入袋帳戶'),
+    alnail_account_id: toInt(b.alnail_account_id) || null,
     rate: Number(b.rate) > 0 && Number(b.rate) <= 100 ? Number(b.rate) : 10,
   };
   if (cfg.source_account_id === cfg.bag_account_id) throw new HttpError(400, '入帳帳戶和收入袋不能是同一個帳戶');
+  if (cfg.alnail_account_id && [cfg.source_account_id, cfg.bag_account_id].includes(cfg.alnail_account_id)) throw new HttpError(400, 'AlNail 現金袋要是另外一個帳戶');
   await tx(async (client) => {
     const { rows } = await client.query(
       `SELECT id, kind FROM accounts WHERE id = ANY($1::int[]) AND NOT archived`, [[cfg.source_account_id, cfg.bag_account_id]]
@@ -448,8 +470,33 @@ router.put('/nail/settings', wrap(async (req, res) => {
     // 從設定的這個月開始，每月結束後自動撥款；之前的月份不追溯
     cfg.start_month = old && old.start_month ? old.start_month : `${dates.today().slice(0, 7)}-01`;
     await settings.set(client, 'nail', cfg);
+    await nailbags.sync(client);
   });
   res.json({ ok: true });
+}));
+
+// 從 AlNail 現金袋領錢出來（放回自己的帳戶，例如現金）
+router.post('/nail/withdraw', wrap(async (req, res) => {
+  const amount = requireInt(req.body.amount, '金額', { min: 1 });
+  const date = dates.isDate(req.body.date) ? req.body.date : dates.today();
+  const id = await tx(async (client) => {
+    const cfg = await settings.get(client, 'nail', null);
+    if (!cfg || !cfg.alnail_account_id) throw new HttpError(400, '還沒設定 AlNail 現金袋');
+    const to = toInt(req.body.to_account_id) || cfg.source_account_id;
+    const { rows: acc } = await client.query(
+      `SELECT a.id, a.kind, a.nail_bag FROM accounts a WHERE a.id = $1 AND NOT a.archived`, [to]
+    );
+    if (!acc[0] || acc[0].kind !== 'deposit' || acc[0].nail_bag) throw new HttpError(400, '領出的錢要放進一般的存款或現金帳戶');
+    const { rows: bal } = await client.query('SELECT balance FROM v_account_balances WHERE id = $1', [cfg.alnail_account_id]);
+    if (bal[0] && amount > Number(bal[0].balance)) throw new HttpError(400, `AlNail 現金袋只剩 ${Number(bal[0].balance).toLocaleString()}`);
+    const { rows } = await client.query(
+      `INSERT INTO transactions (type, txn_date, account_id, to_account_id, amount, title)
+       VALUES ('transfer', $1, $2, $3, $4, $5) RETURNING id`,
+      [date, cfg.alnail_account_id, to, amount, (typeof req.body.note === 'string' && req.body.note.trim().slice(0, 60)) || 'AlNail 現金袋領出']
+    );
+    return rows[0].id;
+  });
+  res.json({ ok: true, id });
 }));
 
 module.exports = router;

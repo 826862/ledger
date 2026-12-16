@@ -178,7 +178,7 @@ router.get('/reports/networth', wrap(async (req, res) => {
                              ELSE ac.opening_balance - COALESCE(c.s, 0) END)::BIGINT AS total
      FROM pts CROSS JOIN accounts ac
      LEFT JOIN LATERAL (SELECT SUM(s) AS s FROM monthly WHERE monthly.account_id = ac.id AND monthly.m <= pts.m) c ON TRUE
-     WHERE NOT ac.archived
+     WHERE NOT ac.archived AND NOT ac.nail_bag
      GROUP BY pts.m, ac.kind`,
     [points.map((p) => `${p.month}-01`), today]
   );
@@ -197,8 +197,8 @@ router.get('/dashboard', wrap(async (req, res) => {
   const month = `${today.slice(0, 7)}-01`;
   await tx((client) => autopay.run(client));
   const [balances, monthRows, nextDue, pending, loans, advances, budget] = await Promise.all([
-    query(`SELECT kind, COALESCE(SUM(balance), 0)::BIGINT AS total, COUNT(*)::INT AS count
-           FROM v_account_balances GROUP BY kind`),
+    query(`SELECT b.kind, COALESCE(SUM(b.balance), 0)::BIGINT AS total, COUNT(*)::INT AS count
+           FROM v_account_balances b JOIN accounts a ON a.id = b.id WHERE NOT a.nail_bag GROUP BY b.kind`),
     query(`SELECT COALESCE(category_name, '未分類') AS category_name,
                   COALESCE(category_color, '#8A909C') AS category_color, amount, share_pct
            FROM v_monthly_category WHERE month = $1 AND type = 'expense' ORDER BY amount DESC`, [month]),

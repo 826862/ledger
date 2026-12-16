@@ -202,7 +202,8 @@ async function syncIncome(client, service) {
     }
     return;
   }
-  const accountId = service.account_id || cfg.source_account_id;
+  // 工作室（AlNail）的客人：收入直接進 AlNail 現金袋
+  const accountId = service.account_id || cfg.alnail_account_id || cfg.source_account_id;
   let name = '';
   if (service.customer_id) {
     const { rows } = await client.query('SELECT name FROM nail_customers WHERE id = $1', [service.customer_id]);

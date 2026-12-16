@@ -72,7 +72,7 @@ function match(path) {
       if (pp[i].startsWith(':')) params[pp[i].slice(1)] = decodeURIComponent(parts[i]);
       else if (pp[i] !== parts[i]) { ok = false; break; }
     }
-    if (ok) return { view, tab, params };
+    if (ok) return { view, tab, params, pattern };
   }
   return null;
 }
@@ -81,8 +81,8 @@ const TABS = [
   ['home', '#/', 'home', '總覽'],
   ['detail', '#/transactions', 'list', '明細'],
   ['accounts', '#/accounts', 'wallet', '帳戶'],
-  ['nail', '#/nail', 'sparkle', '美甲'],
   ['more', '#/settings', 'grid', '更多'],
+  ['nail', '#/nail', 'sparkle', '美甲'],
 ];
 
 // 底部選單在每一頁都顯示（登入頁除外）；「記一筆」是右下角的浮動按鈕
@@ -125,7 +125,8 @@ async function router() {
     updateFab(false);
     await found.view.render(el, found.params, query, () => id === renderId);
     // 有「儲存」等底部按鈕的頁面不顯示浮動的記一筆按鈕
-    if (id === renderId) updateFab(Boolean(found.tab) && !el.querySelector('.action-bar'));
+    // 「＋」快速記一筆只放在總覽（/）和明細（/transactions）兩頁
+    if (id === renderId) updateFab(['/', '/transactions'].includes(found.pattern) && !el.querySelector('.action-bar'));
   } catch (err) {
     if (id !== renderId) return;
     if (err.status === 401) return;

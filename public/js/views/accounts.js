@@ -77,7 +77,8 @@ function loanRow(a) {
 
 export default {
   async render(el, params, query, alive) {
-    const list = await api.accounts();
+    // 美甲的現金袋（10% 袋、AlNail 袋）只在美甲頁管理，不放在帳戶、不算總資產
+    const list = (await api.accounts()).filter((a) => !a.nail_bag);
     if (!alive()) return;
     const deposits = list.filter((a) => a.kind === 'deposit');
     const cards = list.filter((a) => a.kind === 'credit_card');

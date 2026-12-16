@@ -93,3 +93,5 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 
 const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => console.log(`記帳本已啟動：http://localhost:${port}`));
+// 美甲現金袋的欄位、報表 view：啟動時確認一次
+require('./lib/nailbags').ensure().catch((err) => console.error('美甲現金袋初始化失敗', err.message));

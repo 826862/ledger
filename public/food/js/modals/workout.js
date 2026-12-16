@@ -66,7 +66,11 @@ export async function openWorkoutModal({ date, workout = null, onSaved }) {
     const days = [...new Set(list.map((w) => w.date))];
     const existing = {};
     for (const d of days) existing[d] = (await api.get(`/day/${d}`)).workouts;
-    for (const w of list) w.dup = (existing[w.date] || []).find((x) => Math.abs(toMin(x.time) - toMin(w.time)) <= 10) || null;
+    // 只有截圖上真的讀到開始時間、而且同一種運動時間相近，才算可能重複
+    // （之前沒讀到時間會被當成 18:00，結果跟同一天 18:00 的重訓撞在一起）
+    for (const w of list) {
+      w.dup = w.timeKnown ? (existing[w.date] || []).find((x) => x.kind === w.kind && Math.abs(toMin(x.time) - toMin(w.time)) <= 10) || null : null;
+    }
   }
   function renderFound() {
     const box = $('#w-found');
@@ -111,16 +115,27 @@ export async function openWorkoutModal({ date, workout = null, onSaved }) {
       try {
         const blob = await compressImage(file, 1800, 0.88);
         const r = await api.upload(`/ai/workout-image?today=${todayStr()}`, blob, 'image/jpeg');
-        const list = r.workouts.map((w) => ({ ...w, date: w.date || date, time: w.time || $('#w-time').value, minutes: w.minutes || 30, on: true }));
+        const list = r.workouts.map((w) => ({ ...w, timeKnown: Boolean(w.time), minKnown: Boolean(w.minutes), date: w.date || date, time: w.time || $('#w-time').value, minutes: w.minutes || 30, on: true }));
         if (!list.length) { toast('截圖裡沒有找到運動紀錄', { error: true }); return; }
         await markDup(list);
-        if (list.length === 1 && !list[0].dup) {
+        if (list.length === 1) {
+          // 只有一筆：直接填進下面的表單（種類、名稱、時間、分鐘、熱量），確認後按保存
           const w = list[0];
           kind = w.kind; renderTypes();
-          $('#w-title').value = w.name; $('#w-time').value = w.time; $('#w-min').value = w.minutes ?? '';
+          $('#w-title').value = w.name; $('#w-min').value = w.minKnown ? w.minutes : '';
+          if (w.timeKnown) $('#w-time').value = w.time;
           $('#w-kcal').value = w.kcal ?? '';
           found = list; // 保留心率、距離、日期
-          toast('已讀取，確認內容後按保存');
+          const notes = [];
+          if (!w.timeKnown) notes.push('截圖上沒有讀到開始時間，請確認「開始時間」');
+          if (!w.minKnown) notes.push('沒有讀到運動時間（分鐘），請自己填');
+          if (w.kcal === null) notes.push('沒有讀到消耗熱量，可以自己補');
+          if (w.dup) notes.push(`這天 ${w.dup.time} 已經有「${w.dup.name}」，確認不是同一筆再保存`);
+          const box = $('#w-found');
+          box.hidden = !notes.length;
+          box.innerHTML = notes.length ? `<div class="notice gold">${notes.map(esc).join('<br>')}</div>` : '';
+          if (!w.timeKnown) $('#w-time').focus(); else if (!w.minKnown) $('#w-min').focus();
+          toast(`讀到「${w.name}」，確認內容後按保存`);
         } else {
           list.forEach((w) => { if (w.dup) w.on = false; });
           found = list; renderFound();
