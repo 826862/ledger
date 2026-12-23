@@ -31,7 +31,9 @@ export default {
     const txns = rawTxns.filter((t) => !(bags.has(t.account_id) && (!t.to_account_id || bags.has(t.to_account_id))));
     const today = todayStr();
     const filter = ['expense', 'income', 'transfer'].includes(query.f) ? query.f : 'all';
-    const all = txns.filter((t) => t.affects_balance && t.txn_date <= today);
+    // 分期的「購買紀錄」（刷卡那天的整筆）不扣餘額，但也列出來，才看得到那天刷了什麼；不算進上方的支出合計
+    const isPurchase = (t) => t.installment_id && !t.installment_no;
+    const all = txns.filter((t) => (t.affects_balance || isPurchase(t)) && t.txn_date <= today);
     // 自己記的未來日期交易（不含分期、訂閱）：列在上面，免得以為沒存進去
     const future = txns.filter((t) => t.affects_balance && t.txn_date > today && !t.installment_id && !t.subscription_id)
       .sort((a, b) => a.txn_date.localeCompare(b.txn_date));
@@ -41,7 +43,7 @@ export default {
     const selected = new Set();
 
     const draw = () => {
-      const out = all.filter((t) => t.type === 'expense').reduce((x, t) => x + t.total, 0);
+      const out = all.filter((t) => t.type === 'expense' && t.affects_balance).reduce((x, t) => x + t.total, 0);
       const inc = all.filter((t) => t.type === 'income').reduce((x, t) => x + t.total, 0);
       const groups = groupByDate(visible);
       const row = (t) => {
