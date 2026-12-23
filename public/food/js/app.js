@@ -67,4 +67,30 @@ async function router() {
 }
 
 window.addEventListener('hashchange', router);
+
+// 每次打開都從「今天」開始：Safari 會記住上次看的網址（例如 ?d=昨天），開啟時把日期拿掉
+(function startOnToday() {
+  const raw = location.hash.replace(/^#/, '') || '/';
+  const [path, qs] = raw.split('?');
+  if (path !== '/' || !qs) return;
+  const q = new URLSearchParams(qs);
+  if (!q.has('d')) return;
+  q.delete('d');
+  const rest = q.toString();
+  history.replaceState(null, '', `#/${rest ? `?${rest}` : ''}`);
+})();
+// 放在背景超過 10 分鐘再回來：首頁跳回今天（過了半夜也會換成新的一天）
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!hiddenAt || Date.now() - hiddenAt < 10 * 60000) return;
+  hiddenAt = 0;
+  const raw = location.hash.replace(/^#/, '') || '/';
+  const [path, qs] = raw.split('?');
+  if (path !== '/') return;
+  const q = new URLSearchParams(qs || '');
+  q.delete('d');
+  const next = `#/${q.toString() ? `?${q}` : ''}`;
+  if (location.hash === next || (next === '#/' && !location.hash)) router(); else location.hash = next;
+});
 router();

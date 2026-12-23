@@ -5,10 +5,17 @@ import { esc, fmt, icon, toast, showError, busy, panel, compressImage, todayStr,
 export function openWeight({ date, kg, onSaved }) {
   const { $, close } = panel({
     center: true, title: '輸入晨起體重 (kg)',
-    body: `<input class="in-big" id="wt" type="number" step="0.1" inputmode="decimal" value="${kg ?? ''}" placeholder="0.0" aria-label="體重">`,
+    body: `<div class="tiny muted" style="text-align:center">${zhDate(date)}</div>
+      <input class="in-big" id="wt" type="number" step="0.1" inputmode="decimal" value="${kg ?? ''}" placeholder="0.0" aria-label="體重">
+      ${kg ? '<button type="button" class="rose-btn" id="wt-del" style="align-self:center;height:34px">刪除這天的體重</button>' : ''}`,
     foot: '<div class="two-btn"><button type="button" class="ghost-btn" data-close>取消</button><button type="button" class="navy-btn" id="wt-ok">確認儲存</button></div>',
   });
   $('[data-close]').addEventListener('click', close);
+  const del = $('#wt-del');
+  if (del) del.addEventListener('click', () => busy(del, async () => {
+    if (!confirm(`刪除 ${zhDate(date)} 的體重 ${kg} kg？`)) return;
+    try { await api.del(`/weights/${date}`); toast('已刪除'); close(); onSaved(); } catch (err) { showError(err); }
+  }));
   $('#wt-ok').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     try {
       const v = Number($('#wt').value);
@@ -83,10 +90,16 @@ export function openSleep({ date, sleep, onSaved }) {
       <div><span class="lbl-sm">實際睡眠（分鐘，選填；不填就用入睡到起床計算）</span>
         <input class="in2" id="sl-min" inputmode="numeric" value="${sleep && sleep.minutes ? sleep.minutes : ''}"></div>
       <div><span class="lbl-sm">睡得怎麼樣</span><div class="grid4b" id="sl-q">${SLEEP_QUALITY.map((q, i) => `<button type="button" data-q="${i + 1}" class="${quality === i + 1 ? 'on' : ''}">${q}</button>`).join('')}</div></div>
-      </div>`,
+      </div>
+      ${sleep ? '<button type="button" class="rose-btn" id="sl-del" style="align-self:center;height:34px">刪除這天的睡眠紀錄</button>' : ''}`,
     foot: '<div class="two-btn"><button type="button" class="ghost-btn" data-close>取消</button><button type="button" class="navy-btn" id="sl-ok">確認儲存</button></div>',
   });
   $('.panel-foot [data-close]').addEventListener('click', close);
+  const slDel = $('#sl-del');
+  if (slDel) slDel.addEventListener('click', () => busy(slDel, async () => {
+    if (!confirm(`刪除 ${zhDate(date)} 的睡眠紀錄？`)) return;
+    try { await api.del(`/sleeps/${date}`); toast('已刪除'); close(); onSaved(); } catch (err) { showError(err); }
+  }));
   $('#sl-none').addEventListener('click', () => {
     noSleep = !noSleep;
     $('#sl-none').classList.toggle('on', noSleep); $('#sl-none').setAttribute('aria-pressed', String(noSleep));

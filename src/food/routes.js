@@ -577,6 +577,11 @@ router.put('/weights/:day', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+router.delete('/sleeps/:day', wrap(async (req, res) => {
+  await query('DELETE FROM sleeps WHERE day = $1', [requireDate(req.params.day)]);
+  res.json({ ok: true });
+}));
+
 router.delete('/weights/:day', wrap(async (req, res) => {
   await query('DELETE FROM weights WHERE day = $1', [requireDate(req.params.day)]);
   res.json({ ok: true });
