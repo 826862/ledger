@@ -8,7 +8,7 @@ const { importStrong, matchStrong } = require('./strong');
 const router = express.Router();
 
 const CATEGORIES = ['早餐', '早午餐', '午餐', '午晚餐', '晚餐', '宵夜', '點心', '零食', '餐後甜點', '飲料', '補充劑', '酒'];
-const UNITS = ['g', 'ml', '個', '份', '顆', '片', '杯', '碗', '根', '條', '包', '瓶', '匙'];
+const UNITS = ['g', 'ml', '個', '份', '顆', '片', '杯', '碗', '根', '條', '包', '瓶', '盒', '匙'];
 
 // ---------------------------------------------------------------------
 // 設定
@@ -227,20 +227,26 @@ router.delete('/photos/:id', wrap(async (req, res) => {
 // ---------------------------------------------------------------------
 const FOOD_COLS = `id, name, unit, has_state, raw_kcal, raw_protein, raw_carb, raw_fat,
   cooked_kcal, cooked_protein, cooked_carb, cooked_fat, last_amount, last_state, use_count, pinned`;
+// 上一次吃這個食物、而且有熱量的那筆紀錄（超商這類固定份量的東西，直接照上次的熱量和營養帶入）
+const LAST_ITEM = `(SELECT json_build_object('amount', i.amount, 'unit', i.unit, 'state', i.state, 'kcal', i.kcal,
+     'protein', i.protein, 'carb', i.carb, 'fat', i.fat)
+   FROM meal_items i JOIN meals m ON m.id = i.meal_id
+   WHERE lower(i.name) = lower(foods.name) AND i.kcal IS NOT NULL
+   ORDER BY m.eaten_at DESC, i.id DESC LIMIT 1) AS last`;
 
 router.get('/foods', wrap(async (req, res) => {
   const q = String(req.query.q || '').trim();
   const limit = Math.min(Number(req.query.limit) || 8, 500);
   if (!q) {
     const { rows } = await query(
-      `SELECT ${FOOD_COLS} FROM foods ORDER BY pinned DESC, use_count DESC, last_used_at DESC NULLS LAST, name LIMIT $1`,
+      `SELECT ${FOOD_COLS}, ${LAST_ITEM} FROM foods ORDER BY pinned DESC, use_count DESC, last_used_at DESC NULLS LAST, name LIMIT $1`,
       [limit]
     );
     return res.json(rows);
   }
   const like = q.replace(/[\\%_]/g, (m) => `\\${m}`);
   const { rows } = await query(
-    `SELECT ${FOOD_COLS} FROM foods
+    `SELECT ${FOOD_COLS}, ${LAST_ITEM} FROM foods
       WHERE name ILIKE '%' || $1 || '%'
       ORDER BY (name ILIKE $1 || '%') DESC, pinned DESC, use_count DESC, name
       LIMIT $2`,

@@ -42,10 +42,16 @@ const PIECE = [
   ['芭樂', 90], ['柳丁', 60], ['葡萄', 3], ['草莓', 5], ['番茄', 3], ['小番茄', 3], ['堅果', 90], ['杏仁', 7],
   ['滷豆干', 60], ['豆干', 40], ['貢丸', 40], ['魚丸', 30], ['甜不辣', 40], ['米血', 100], ['玉米', 120], ['地瓜', 150],
 ].sort((a, b) => b[0].length - a[0].length);
-const COUNT = ['顆', '個', '份', '片', '杯', '碗', '根', '條', '包', '瓶', '匙'];
+const COUNT = ['顆', '個', '份', '片', '杯', '碗', '根', '條', '包', '瓶', '盒', '匙'];
+// 一盒的熱量（超市常見的盒裝豆腐，一盒約 300g）
+const BOX = [['中華豆腐', 155], ['嫩豆腐', 155], ['雞蛋豆腐', 255], ['板豆腐', 260], ['豆腐', 155]];
 
 export function builtinKcal(name, state, grams, unit = 'g') {
   if (!name || !grams) return null;
+  if (unit === '盒') {
+    const box = BOX.find(([k]) => name.includes(k));
+    if (box) return Math.round(box[1] * grams);
+  }
   if (COUNT.includes(unit)) {
     // 「高蛋白飲」「蛋白粉」不是蛋白（蛋白質飲品要用 AI 或自己填）
     const hit = PIECE.find(([k]) => name.includes(k) && !(k === '蛋白' && /高蛋白|蛋白(粉|飲|棒|質)/.test(name)));

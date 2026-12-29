@@ -268,7 +268,7 @@ export default {
         <div class="share-bar">
           <button type="button" class="share-main" id="share-btn">${icon('share', 16)} 分享給教練（產生勾選項目圖卡）</button>
           <button type="button" class="share-multi" id="share-multi">${icon('copy', 14)} 選多天一起分享</button>
-          <p class="center-note">先勾選卡片右上角的方框，圖卡只顯示照片、食物克數和全天總熱量</p>
+          <p class="center-note">先勾選卡片右上角的方框，圖卡會顯示照片、食物克數，以及全天總熱量和蛋白質／碳水／脂肪</p>
         </div>
       </div>
       <button type="button" class="fab" id="fab" aria-label="新增">${icon('plus', 24, 2.5)}</button>`;

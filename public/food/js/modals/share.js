@@ -1,4 +1,4 @@
-// 分享給教練：依卡片上的勾選產生圖卡（只顯示全天總熱量）＋文字摘要
+// 分享給教練：依卡片上的勾選產生圖卡（全天總熱量＋蛋白質／碳水／脂肪）＋文字摘要
 import { esc, fmt, icon, toast, showError, panel, zhDate, hm, mdhm, FULLNESS, SLEEP_QUALITY, addDays, weekday, busy } from '../ui.js';
 import { api } from '../api.js';
 import { typeLabel } from './workout.js';
@@ -84,12 +84,28 @@ function cardHtml(d, p) {
     </div>
     ${metrics.length ? `<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px">${metrics.join('')}</div>` : ''}
     ${p.fast ? sec('#斷食', `<div style="background:${C.soft};border-radius:16px;padding:12px 14px"><div style="font-size:14px;font-weight:900;color:${C.navy}">${esc(p.fast.title)}</div><div style="font-size:11px;color:${C.faint};margin-top:2px">${esc(p.fast.sub)}</div></div>`) : ''}
-    ${meals ? sec('#飲食紀錄', meals) : ''}
+    ${meals ? sec('#飲食紀錄', `${macroStrip(d.totals)}${meals}`) : ''}
     ${workouts ? sec('#運動與重訓', workouts) : ''}
     ${p.sleep && (p.sleep.bed || p.sleep.quality) ? `<div style="margin-top:12px;font-size:11px;color:${C.faint}">睡眠 ${esc(p.sleep.bed || '?')} → ${esc(p.sleep.wake || '?')}${p.sleep.quality ? `・${SLEEP_QUALITY[p.sleep.quality - 1]}` : ''}</div>` : ''}
     <div style="margin-top:22px;padding-top:12px;border-top:1px solid ${C.line};display:flex;justify-content:space-between;font-size:11px;font-weight:600;color:${C.faint}">
       <span>#${d.date.replaceAll('-', '')}</span><span style="color:${C.navy};font-weight:800">飲食日記</span></div>
   </div>`;
+}
+
+// 全天營養總計：熱量、蛋白質、碳水、脂肪各一格；營養素比例（熱量占比）放在下面
+function macroStrip(t) {
+  const cal = { protein: (t.protein || 0) * 4, carb: (t.carb || 0) * 4, fat: (t.fat || 0) * 9 };
+  const sum = cal.protein + cal.carb + cal.fat;
+  const pct = (k) => (sum ? `${Math.round((cal[k] / sum) * 100)}%` : '');
+  const box = (label, val, unit, color, sub = '') => `<div style="background:${C.soft};border-radius:12px;padding:10px 6px;text-align:center">
+      <div style="font-size:11px;font-weight:700;color:${C.faint}">${label}</div>
+      <div style="font-size:17px;font-weight:900;color:${color};margin-top:2px">${val}<span style="font-size:10px;font-weight:700;color:${C.faint};margin-left:2px">${unit}</span></div>
+      ${sub ? `<div style="font-size:10px;font-weight:700;color:${C.faint}">${sub}</div>` : ''}</div>`;
+  return `<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px">
+      ${box('熱量', fmt(t.kcal), 'kcal', C.navy)}
+      ${box('蛋白質', fmt(t.protein, 1), 'g', '#2563EB', pct('protein'))}
+      ${box('碳水', fmt(t.carb, 1), 'g', '#D97706', pct('carb'))}
+      ${box('脂肪', fmt(t.fat, 1), 'g', '#DB2777', pct('fat'))}</div>`;
 }
 
 function textSummary(d, p) {
@@ -100,7 +116,7 @@ function textSummary(d, p) {
   if (p.steps !== null) lines.push(`🚶 步數：${fmt(p.steps)}`);
   if (p.fast) lines.push(`⏱️ 斷食：${p.fast.title}`);
   if (p.meals.length) {
-    lines.push(`\n🍽️ 飲食紀錄（全天總熱量 ${fmt(d.totals.kcal)} kcal）：`);
+    lines.push(`\n🍽️ 飲食紀錄（全天總熱量 ${fmt(d.totals.kcal)} kcal｜蛋白質 ${fmt(d.totals.protein, 1)}g・碳水 ${fmt(d.totals.carb, 1)}g・脂肪 ${fmt(d.totals.fat, 1)}g）：`);
     p.meals.forEach((m) => lines.push(`• ${m.category}（${m.time}）：${m.items.map(itemText).join('、')}`));
   }
   if (p.workouts.length) {

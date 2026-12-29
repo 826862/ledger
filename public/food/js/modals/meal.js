@@ -5,17 +5,17 @@ import { builtinKcal } from '../fooddb.js';
 
 export const CATEGORIES = ['早餐', '早午餐', '午餐', '午晚餐', '晚餐', '宵夜', '零食/飲料', '營養劑'];
 const NUTRI = ['kcal', 'protein', 'carb', 'fat'];
-export const UNITS = ['g', '顆', '個', '份', '片', '杯', '碗', '根', '條', '包', '瓶', '匙', 'ml'];
+export const UNITS = ['g', '顆', '個', '份', '片', '杯', '碗', '根', '條', '包', '瓶', '盒', '匙', 'ml'];
 
-// 「水煮蛋1顆」「小籠包 4個」「雞胸肉 120g」→ 名稱、數量、單位
+// 「水煮蛋1顆」「小籠包 4個」「雞胸肉 120g」「中華豆腐半盒」→ 名稱、數量、單位
 export function splitAmount(text) {
-  const m = String(text || '').trim().match(/^(.+?)\s*[x×*]?\s*(\d+(?:\.\d+)?)\s*(顆|個|份|片|杯|碗|根|條|包|瓶|匙|勺|g|G|克|公克|ml|ML|毫升|cc)?$/);
+  const m = String(text || '').trim().match(/^(.+?)\s*[x×*]?\s*(\d+(?:\.\d+)?|半)\s*(顆|個|份|片|杯|碗|根|條|包|瓶|盒|匙|勺|g|G|克|公克|ml|ML|毫升|cc)?$/);
   if (!m || !m[1].trim()) return { name: String(text || '').trim(), amount: null, unit: null };
   let unit = m[3] || null;
   if (unit && /^(g|G|克|公克)$/.test(unit)) unit = 'g';
   if (unit && /^(ml|ML|毫升|cc)$/.test(unit)) unit = 'ml';
   if (unit === '勺') unit = '匙';
-  return { name: m[1].trim(), amount: Number(m[2]), unit };
+  return { name: m[1].trim(), amount: m[2] === '半' ? 0.5 : Number(m[2]), unit };
 }
 const basisOf = (unit) => (unit === 'g' || unit === 'ml' ? 100 : 1);
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -43,6 +43,19 @@ function fromFood(food, amount, state, unit) {
   const out = {};
   for (const n of NUTRI) out[n] = food[`${src}_${n}`] === null ? null : r1(food[`${src}_${n}`] * k);
   if (out.kcal !== null) out.kcal = Math.round(out.kcal);
+  return out;
+}
+// 換算不了（單位不同、沒有每 100g 的資料）時，改用上一次吃這個東西的紀錄：同單位就照數量等比例，沒填數量就整份照搬
+function fromLast(food, amount, unit) {
+  const l = food.last;
+  if (!l || l.kcal === null || l.kcal === undefined) return null;
+  let k;
+  if (!amount) k = 1;
+  else if (l.amount && unit === l.unit) k = amount / l.amount;
+  else return null;
+  const out = {};
+  for (const n of NUTRI) out[n] = l[n] === null || l[n] === undefined ? null : r1(l[n] * k);
+  out.kcal = Math.round(out.kcal);
   return out;
 }
 function perBasis(it) {
@@ -158,6 +171,8 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     if (it._food) {
       const v = fromFood(it._food, it.amount, it.state, it.unit);
       if (v) { Object.assign(it, v, { source: 'food' }); it._per = perBasis(it); it._perState = it.state; it._perUnit = it.unit; return; }
+      const lv = fromLast(it._food, it.amount, it.unit);
+      if (lv) { Object.assign(it, lv, { source: 'food' }); it._builtin = false; it._per = perBasis(it); it._perState = it.state; it._perUnit = it.unit; return; }
     }
     if (it._per && it._perState === it.state && it._perUnit === it.unit && it.amount) {
       const k = it.amount / basisOf(it.unit);
@@ -243,10 +258,11 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     const row = e.target.closest('.frow');
     const it = st.items[Number(row.dataset.i)];
     const sp = splitAmount(it.name);
-    if (sp.amount === null) return;
+    if (sp.amount === null) { linkFood(it); return; }
     it.name = sp.name; it.amount = sp.amount;
     if (sp.unit) { it.unit = sp.unit; it.state = sp.unit === 'g' ? (it.state || 'cooked') : null; }
     recalc(it); renderItems();
+    linkFood(it);
   });
   $('#m-items').addEventListener('input', (e) => {
     const row = e.target.closest('.frow'); if (!row) return;
@@ -298,10 +314,13 @@ export async function openMealModal({ date, meal = null, onSaved }) {
   });
 
   function addFood(f, sp = null) {
-    const unit = (sp && sp.unit) || f.unit || 'g';
+    const typed = sp && sp.amount !== null;
+    // 沒打數量：照上一次的份量（含單位）帶入，熱量和營養也跟上一次一樣
+    const last = !typed && f.last && f.last.kcal !== null ? f.last : null;
+    const unit = (sp && sp.unit) || (last && last.unit) || f.unit || 'g';
     const it = {
-      name: f.name, unit, amount: sp && sp.amount !== null ? sp.amount : f.last_amount,
-      state: unit === 'g' ? (f.last_state || (f.cooked_kcal !== null ? 'cooked' : 'raw')) : null,
+      name: f.name, unit, amount: typed ? sp.amount : last ? last.amount : f.last_amount,
+      state: unit === 'g' ? ((last && last.state) || f.last_state || (f.cooked_kcal !== null ? 'cooked' : 'raw')) : null,
       kcal: null, protein: null, carb: null, fat: null, source: null, food_id: f.id, _food: f, pin: f.pinned,
     };
     recalc(it);
@@ -316,6 +335,7 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     recalc(it);
     st.items.push(it);
     renderItems();
+    if (text) linkFood(it);
     const row = $(`#m-items .frow[data-i="${st.items.length - 1}"]`);
     if (!text) row.querySelector('[data-f="name"]').focus();
     else if (it.amount === null) row.querySelector('[data-f="amount"]').focus();
@@ -327,6 +347,21 @@ export async function openMealModal({ date, meal = null, onSaved }) {
     return 'g';
   }
   $('#m-addrow').addEventListener('click', () => addBlank());
+  // 自己打的名稱如果以前吃過（名稱完全一樣），就接上那筆紀錄，帶入上次的熱量和營養
+  async function linkFood(it) {
+    const name = String(it.name || '').trim();
+    if (!name || it._food || (it.kcal !== null && it.kcal !== undefined && !it._builtin)) return;
+    let list;
+    try { list = await api.get(`/foods?q=${encodeURIComponent(name)}&limit=8`); } catch { return; }
+    const f = list.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (!f || !st.items.includes(it) || it.name.trim() !== name || (it.kcal !== null && it.kcal !== undefined && !it._builtin)) return;
+    const last = f.last && f.last.kcal !== null ? f.last : null;
+    it._food = f; it.food_id = f.id; it.pin = f.pinned;
+    if (!it.amount && last) { it.amount = last.amount; it.unit = last.unit || it.unit; it.state = it.unit === 'g' ? (last.state || it.state || 'cooked') : null; }
+    recalc(it);
+    if (it.kcal === null) { it._food = null; it.food_id = null; } // 接不上（單位不同又沒有上次紀錄）就當作新的
+    renderItems();
+  }
 
   function renderQuick() {
     $('#m-quick').innerHTML = foods.map((f, i) => `<button type="button" class="qpill" data-q="${i}">${f.pinned ? '<span style="color:#F59E0B">★</span>' : ''}${esc(f.name)}${f.last_amount ? ` <span>${f.last_state ? (f.last_state === 'raw' ? '生' : '熟') : ''}${fmt(f.last_amount)}${esc(f.unit)}</span>` : ''}</button>`).join('')
@@ -406,6 +441,10 @@ export async function openMealModal({ date, meal = null, onSaved }) {
         } catch { /* 略過 */ }
       }
       const items = st.items.filter((it) => String(it.name || '').trim());
+      // 有填熱量但沒填數量（例如超商的東西只抄包裝上的熱量）：當作「1 份」，下次才記得住這份的熱量和營養
+      for (const it of items) {
+        if (it.kcal !== null && it.kcal !== undefined && !it.amount) { it.amount = 1; if (it.unit === 'g') { it.unit = '份'; it.state = null; } }
+      }
       const body = {
         date: $('#m-date').value || st.date, time: $('#m-time').value || '12:00', category: st.category, title: st.title || null,
         fullness: st.fullness, rating: st.rating ?? null, with_drink: Boolean(st.with_drink), with_alcohol: Boolean(st.with_alcohol),
